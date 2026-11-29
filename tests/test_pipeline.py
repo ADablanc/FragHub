@@ -73,7 +73,7 @@ DEFAULTS = dict(
     remove_spectrum_under_entropy_score=1.0, remove_spectrum_under_entropy_score_value=0.5, keep_mz_in_range=1.0,
     keep_mz_in_range_from_mz=50.0, keep_mz_in_range_to_mz=2000.0, check_minimum_of_high_peaks_requiered=1.0,
     check_minimum_of_high_peaks_requiered_intensity_percent=5.0, check_minimum_of_high_peaks_requiered_no_peaks=2.0,
-    ms2_chemical_crash_test=1.0, calculate_de_novo=0.0, de_novo_ppm_tolerance=10.0, csv=1.0, msp=1.0, json=1.0, mzspeclib_json=0.0,
+    low_resolution_ms2=1.0, ms2_chemical_crash_test=1.0, calculate_de_novo=0.0, de_novo_ppm_tolerance=10.0, csv=1.0, msp=1.0, json=1.0, mzspeclib_json=0.0,
     reset_updates=0.0)
 
 
@@ -593,6 +593,15 @@ def test_crash_test_chimique_desactive(engine, tmp_path):
     assert run_ok(engine, tmp_path / "actif", [source]).deletion_file("D_FRAGMENTS_IMPOSSIBLES") == "ms2_chemical_crash_test"
     off = run_ok(engine, tmp_path / "inactif", [source], ms2_chemical_crash_test=0.0)
     assert sorted(off.kept) == ["D_FRAGMENTS_IMPOSSIBLES"] and off.deleted == {}
+
+
+def test_basse_resolution_desactivee(engine, tmp_path):
+    """Filtre low_resolution_ms2 désactivé : le spectre basse résolution est gardé (sans pic précis, le crash-test
+    chimique ne le teste pas)."""
+    source = write(tmp_path, "a.msp", DELETIONS["low_resolution_ms2"][0])
+    assert run_ok(engine, tmp_path / "actif", [source]).deletion_file("D_BASSE_RESOLUTION") == "low_resolution_ms2"
+    off = run_ok(engine, tmp_path / "inactif", [source], low_resolution_ms2=0.0)
+    assert sorted(off.kept) == ["D_BASSE_RESOLUTION"] and off.deleted == {}
 
 
 def test_seuils_des_filtres(engine, tmp_path):

@@ -145,7 +145,7 @@ describe('Onglet OUTPUT', () => {
 // ---------------------------------------------------------------------------------------------------------------
 const FILTERS = ['normalize_intensity', 'remove_peak_above_precursormz', 'check_minimum_peak_requiered',
   'reduce_peak_list', 'remove_spectrum_under_entropy_score', 'keep_mz_in_range', 'check_minimum_of_high_peaks_requiered',
-  'ms2_chemical_crash_test']
+  'low_resolution_ms2', 'ms2_chemical_crash_test']
 const FILTER_VALUES = ['check_minimum_peak_requiered_n_peaks', 'reduce_peak_list_max_peaks',
   'remove_spectrum_under_entropy_score_value', 'keep_mz_in_range_from_mz', 'keep_mz_in_range_to_mz',
   'check_minimum_of_high_peaks_requiered_intensity_percent', 'check_minimum_of_high_peaks_requiered_no_peaks']

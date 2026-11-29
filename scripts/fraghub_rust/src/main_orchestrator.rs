@@ -277,10 +277,12 @@ fn run_orchestrator(
         if let Some(cb) = &step_callback { cb.call1(py, ("Mass & Adduct Correction",))?; }
         py.allow_threads(|| { std::thread::sleep(std::time::Duration::from_millis(10)); });
 
-        // Filtre ms2_chemical_crash_test : actif s'il n'est pas donné (même comportement qu'avant ce réglage)
+        // Filtres low_resolution_ms2 et ms2_chemical_crash_test : actifs s'ils ne sont pas donnés
+        // (même comportement qu'avant ces réglages)
+        let low_resolution: f64 = parameters_dict.get_item("low_resolution_ms2")?.map(|v| v.extract().unwrap_or(1.0)).unwrap_or(1.0);
         let crash_test: f64 = parameters_dict.get_item("ms2_chemical_crash_test")?.map(|v| v.extract().unwrap_or(1.0)).unwrap_or(1.0);
         spectrum_list = mz_correction_processing(
-            py, spectrum_list, &mut deletion_report, &output_directory, &ordered_columns, update, crash_test == 1.0,
+            py, spectrum_list, &mut deletion_report, &output_directory, &ordered_columns, update, low_resolution == 1.0, crash_test == 1.0,
             progress_callback.clone(), total_items_callback.clone(), prefix_callback.clone(), item_type_callback.clone()
         )?;
 

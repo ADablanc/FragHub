@@ -218,8 +218,10 @@ fn report_data(
     // --- Paramètres ---
     let on_off = |key: &str| if get_bool(key) { "on" } else { "off" };
     let num = |x: f64| if x.fract() == 0.0 { format!("{}", x as i64) } else { format!("{x}") };
-    // Crash-test chimique : actif s'il n'est pas donné, comme dans le moteur (main_orchestrator.rs)
-    let crash_test_state = if parameters_dict.get("ms2_chemical_crash_test").cloned().unwrap_or(1.0) == 1.0 { "on" } else { "off" };
+    // Basse résolution et crash-test chimique : actifs s'ils ne sont pas donnés, comme dans le moteur (main_orchestrator.rs)
+    let on_by_default = |k: &str| if parameters_dict.get(k).cloned().unwrap_or(1.0) == 1.0 { "on" } else { "off" };
+    let low_resolution_state = on_by_default("low_resolution_ms2");
+    let crash_test_state = on_by_default("ms2_chemical_crash_test");
     let parameters = json!([
         {"name": "Normalize intensity", "state": on_off("normalize_intensity"), "value": ""},
         {"name": "Remove peaks above precursor m/z", "state": on_off("remove_peak_above_precursormz"), "value": ""},
@@ -234,6 +236,8 @@ fn report_data(
         {"name": "Minimum number of high peaks", "state": on_off("check_minimum_of_high_peaks_requiered"),
          "value": format!("{} peaks ≥ {} % of the base peak", num(get_f64("check_minimum_of_high_peaks_requiered_no_peaks")),
                           num(get_f64("check_minimum_of_high_peaks_requiered_intensity_percent")))},
+        {"name": "MS2 low resolution", "state": low_resolution_state,
+         "value": "2 most intense fragments, < 3 decimals"},
         {"name": "MS2 chemical crash test", "state": crash_test_state,
          "value": "2 most intense fragments, 20 ppm"},
         {"name": "De novo formulas", "state": on_off("calculate_de_novo"),

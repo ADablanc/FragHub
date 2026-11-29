@@ -117,6 +117,7 @@ const parameters = useState('parameters', () => ({
   check_minimum_of_high_peaks_requiered: 1.0,
   check_minimum_of_high_peaks_requiered_intensity_percent: 5.0,
   check_minimum_of_high_peaks_requiered_no_peaks: 2.0,
+  low_resolution_ms2: 1.0,
   ms2_chemical_crash_test: 1.0,
   calculate_de_novo: 0.0,
   de_novo_ppm_tolerance: 10.0,

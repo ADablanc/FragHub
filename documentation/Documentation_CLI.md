@@ -116,9 +116,10 @@ FragHub uses standard `yes` or `no` arguments for enabling/disabling filters and
 | `--check_minimum_of_high_peaks_requiered_intensity_percent` | `5.0` | What percentage of the base peak defines a "high peak". |
 | `--check_minimum_of_high_peaks_requiered_no_peaks` | `2.0` | Minimum number of "high peaks" a spectrum must contain. |
 
-### MS2 Chemical Crash Test
+### MS2 Low Resolution and Chemical Crash Test
 | Argument | Default | Description |
 | :--- | :--- | :--- |
+| `--low_resolution_ms2` | `yes` | Delete the spectrum if its 2 most intense fragments both have fewer than 3 decimals (except GC). |
 | `--ms2_chemical_crash_test` | `yes` | Delete the spectrum if none of its 2 most intense fragments can come from the precursor formula (20 ppm). |
 
 ---

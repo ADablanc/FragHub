@@ -121,6 +121,11 @@ const filters = [
     ]
   },
   {
+    id: 'low_resolution_ms2',
+    name: 'low_resolution_ms2',
+    desc: 'Deletes the spectrum if its 2 most intense fragments both have fewer than 3 decimals (except GC).'
+  },
+  {
     id: 'ms2_chemical_crash_test',
     name: 'ms2_chemical_crash_test',
     desc: 'Deletes the spectrum if none of its 2 most intense fragments can come from the precursor formula (20 ppm).'

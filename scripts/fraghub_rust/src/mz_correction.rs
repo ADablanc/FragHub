@@ -25,8 +25,11 @@ pub fn mz_correction_processing(
     output_directory: &str,
     ordered_columns: &[String],
     update: bool,
+    // Filtre low_resolution_ms2 de l'onglet Filters (actif par défaut) : faux = aucun spectre supprimé pour
+    // basse résolution ; ses spectres passent alors le crash-test sans être testés (aucun pic précis).
+    low_resolution: bool,
     // Filtre ms2_chemical_crash_test de l'onglet Filters (actif par défaut) : faux = aucun spectre supprimé
-    // par le crash-test chimique ; la vérification de résolution (low_resolution_ms2) reste appliquée.
+    // par le crash-test chimique.
     crash_test: bool,
     progress_callback: Option<PyObject>,
     total_items_callback: Option<PyObject>,
@@ -191,7 +194,7 @@ pub fn mz_correction_processing(
                         crate::globals_vars::input_filename(&new_spec.metadata),
                         new_spec.metadata.get("INSTRUMENTTYPE").map(|s| s.as_str()).unwrap_or(""),
                     );
-                    if !is_gc && top.iter().all(|p| p.2 < 3) {
+                    if low_resolution && !is_gc && top.iter().all(|p| p.2 < 3) {
                         return Err(("low_res", new_spec));
                     }
                     

@@ -107,7 +107,8 @@ class FragHubParams(BaseModel):
     check_minimum_of_high_peaks_requiered: float
     check_minimum_of_high_peaks_requiered_intensity_percent: float
     check_minimum_of_high_peaks_requiered_no_peaks: float
-    # Défaut 1.0 : un client qui ne l'envoie pas garde le filtre actif, comme avant ce réglage
+    # Défaut 1.0 : un client qui ne les envoie pas garde ces filtres actifs, comme avant ces réglages
+    low_resolution_ms2: float = 1.0
     ms2_chemical_crash_test: float = 1.0
     calculate_de_novo: float
     de_novo_ppm_tolerance: float
@@ -395,6 +396,7 @@ if __name__ == "__main__":
         parser.add_argument("--remove_spectrum_under_entropy_score", type=str, choices=['yes', 'no'], default='yes')
         parser.add_argument("--keep_mz_in_range", type=str, choices=['yes', 'no'], default='yes')
         parser.add_argument("--check_minimum_of_high_peaks_requiered", type=str, choices=['yes', 'no'], default='yes')
+        parser.add_argument("--low_resolution_ms2", type=str, choices=['yes', 'no'], default='yes')
         parser.add_argument("--ms2_chemical_crash_test", type=str, choices=['yes', 'no'], default='yes')
         parser.add_argument("--calculate_de_novo", type=str, choices=['yes', 'no'], default='no')
         parser.add_argument("--csv", type=str, choices=['yes', 'no'], default='yes')
@@ -442,7 +444,7 @@ if __name__ == "__main__":
         yes_no_keys = [
             'normalize_intensity', 'remove_peak_above_precursormz', 'check_minimum_peak_requiered',
             'reduce_peak_list', 'remove_spectrum_under_entropy_score', 'keep_mz_in_range',
-            'check_minimum_of_high_peaks_requiered', 'ms2_chemical_crash_test', 'calculate_de_novo', 'csv', 'msp', 'json', 'mzspeclib_json', 'reset_updates', 'write_perf_logs'
+            'check_minimum_of_high_peaks_requiered', 'low_resolution_ms2', 'ms2_chemical_crash_test', 'calculate_de_novo', 'csv', 'msp', 'json', 'mzspeclib_json', 'reset_updates', 'write_perf_logs'
         ]
         for key in yes_no_keys:
             args_dict[key] = 1.0 if args_dict[key] == 'yes' else 0.0
