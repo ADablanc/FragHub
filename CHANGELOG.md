@@ -17,7 +17,7 @@ All notable changes to this project will be documented in this file.
   - **Collision energy**: also read from names and comments, and written the same way everywhere (unit kept, `NCE`, `Ramp` / `Stepped`).
   - **Fragmentation method**: read from the instrument, origin or name when its field is empty.
   - **Instruments**: instrument tree regenerated from the corrected spreadsheet; LC/GC completed from the ionization; better search when several brands are cited; `QQ` searched as `QQQ`.
-  - **Direct injection**: new `POS_DI` / `NEG_DI` libraries; MALDI, FAB and FD spectra are DI.
+  - **Direct injection**: new `POS_DI` / `NEG_DI` libraries; MALDI, FAB and FD spectra are DI, and so is MSnLib (MassIVE `DATASET_ID`, acquired by flow injection).
   - **Molecule normalization**: standard InChI / InChIKey of the desalted, neutralized molecule; SMILES written as the RDKit canonical tautomer; the spectrum's own SMILES is tried before the database's; InChI mixtures of same-formula components (`2C…`) are desalted with the m/z of each spectrum.
   - **RDKit cache**: rows of the internal database marked `RDKIT_VERSION` are reused instead of being recomputed, with identical results (`FRAGHUB_RDKIT_CACHE=0` turns it off).
   - **Internal database**: re-normalized like the spectra, NPClassifier classes recomputed, one row per InChIKey, 325 112 molecules added, names cleaned with PubChem. Version 2026-11-25 published on Zenodo ([10.5281/zenodo.24535407](https://doi.org/10.5281/zenodo.24535407)), downloaded at first start and updated with FragHub.
@@ -29,7 +29,7 @@ All notable changes to this project will be documented in this file.
   - **GC spectra without ion mode** set to positive, except in negative chemical ionization.
   - **Lower memory use, same results**: memory peak 29.9 GB -> 20.2 GB on the full test set.
   - **Stop button and Ctrl+C** stop a run within about a second and restore the output folder.
-  - **Interface**: invalid fields shown and blocking START, server errors shown, no duplicate input file, source database guessed from the file name, progress report keeps its position when scrolled up; `Total deletions` complete; file reading and writing progress shown in MB/s or GB/s.
+  - **Interface**: invalid fields shown and blocking START, server errors shown, no duplicate input file, source database guessed from the file name, progress report keeps its position when scrolled up; `Total deletions` complete; MS2 chemical crash test can be turned off (`ms2_chemical_crash_test`, also in the command line); file reading and writing progress shown in MB/s or GB/s.
   - **HTML report redesigned**: sober layout with numbered sections, tables readable offline (input files, parameters, removed spectra, output libraries, classified spectra) and figures (removal reasons, library tree, source databases and their intersections, chemical classes, instruments, metadata completeness); internal database version and DOI, RDKit version; broken layout and library tree fixed.
   - **Command line**: source database guessed from the file name (same rules as the interface); output redirected to a file no longer stops on the progress bar characters (UTF-8).
   - **Automatic tests**: `python run_tests.py` (Rust, Python, interface and end-to-end tests).

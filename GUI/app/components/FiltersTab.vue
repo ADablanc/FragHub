@@ -119,6 +119,11 @@ const filters = [
       { label: 'Intensity %:', key: 'check_minimum_of_high_peaks_requiered_intensity_percent', default: 5.0 },
       { label: 'N peaks:', key: 'check_minimum_of_high_peaks_requiered_no_peaks', default: 2.0 }
     ]
+  },
+  {
+    id: 'ms2_chemical_crash_test',
+    name: 'ms2_chemical_crash_test',
+    desc: 'Deletes the spectrum if none of its 2 most intense fragments can come from the precursor formula (20 ppm).'
   }
 ]
 

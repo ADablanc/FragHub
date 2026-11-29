@@ -25,6 +25,9 @@ pub fn mz_correction_processing(
     output_directory: &str,
     ordered_columns: &[String],
     update: bool,
+    // Filtre ms2_chemical_crash_test de l'onglet Filters (actif par défaut) : faux = aucun spectre supprimé
+    // par le crash-test chimique ; la vérification de résolution (low_resolution_ms2) reste appliquée.
+    crash_test: bool,
     progress_callback: Option<PyObject>,
     total_items_callback: Option<PyObject>,
     prefix_callback: Option<PyObject>,
@@ -209,7 +212,7 @@ pub fn mz_correction_processing(
                         }
                     }
                     
-                    if !has_valid_peak && !precise.is_empty() && !final_formula.is_empty() {
+                    if crash_test && !has_valid_peak && !precise.is_empty() && !final_formula.is_empty() {
                         return Err(("crash_test", new_spec));
                     }
                 }

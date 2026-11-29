@@ -204,14 +204,16 @@ fn add_missing_separation(final_type: &str, tree_type: &str) -> Option<String> {
 
 /// Le spectre a-t-il été fait en injection directe (sans chromatographie) ? Mot DI dans le type ou l'ionisation,
 /// mots qui le disent dans les champs d'instrument (« Flow-injection QqQ/MS », « direct infusion »), ou phrase
-/// sans ambiguïté dans COMMENT (« The sample was injected by direct infusion. »).
+/// sans ambiguïté dans COMMENT (« The sample was injected by direct infusion. »), ou jeu de données MassIVE
+/// (DATASET_ID « MSV… » : MSnLib, en flow injection).
 fn is_direct_injection(metadata_dict: &HashMap<String, String>) -> bool {
-    use crate::globals_vars::{DI_TYPE_PATTERN, DIRECT_INJECTION_COMMENT_PATTERN, DIRECT_INJECTION_PATTERN};
+    use crate::globals_vars::{DI_TYPE_PATTERN, DIRECT_INJECTION_COMMENT_PATTERN, DIRECT_INJECTION_PATTERN, MASSIVE_DATASET_PATTERN};
     let get = |k: &str| metadata_dict.get(k).map(|s| s.as_str()).unwrap_or("");
     DI_TYPE_PATTERN.is_match(get("INSTRUMENTTYPE")) || DI_TYPE_PATTERN.is_match(get("IONIZATION"))
         || ["INSTRUMENT", "INSTRUMENTTYPE", "IONIZATION", crate::globals_vars::INSTRUMENT_HINTS_KEY]
             .iter().any(|k| DIRECT_INJECTION_PATTERN.is_match(get(k)))
         || DIRECT_INJECTION_COMMENT_PATTERN.is_match(get("COMMENT"))
+        || MASSIVE_DATASET_PATTERN.is_match(get(crate::globals_vars::INSTRUMENT_HINTS_KEY))
 }
 
 /// Type d'un spectre en injection directe : DI à la place du LC (« LC-ESI-QTOF » -> « DI-ESI-QTOF »), ou devant
@@ -560,12 +562,18 @@ mod tests {
         assert!(is_direct_injection(&m(&[("INSTRUMENT", "Flow-injection QqQ/MS")])));
         assert!(is_direct_injection(&m(&[("COMMENT", "origin=MassBank; The sample was injected by direct infusion.")])));
         assert!(!is_direct_injection(&m(&[("INSTRUMENTTYPE", "LC-ESI-QTOF"), ("COMMENT", "infusion study")])));
+        // MSnLib : jeu de données MassIVE (DATASET_ID), mais pas un jeu MassIVE cité dans COMMENT (MassBank, en LC)
+        assert!(is_direct_injection(&m(&[(crate::globals_vars::INSTRUMENT_HINTS_KEY, "MSV000094528")])));
+        assert!(!is_direct_injection(&m(&[("COMMENT", "DATASET MSV000091754")])));
         // Bout à bout : LC du fichier remplacé par DI quand le commentaire dit injection directe
         let r = run(&[("INSTRUMENT", "X500R QTOF (AB Sciex LLC, MA, USA)"), ("INSTRUMENTTYPE", "ESI-QTOF"),
                       ("COMMENT", "The sample was injected by direct infusion.")]);
         assert!(r["INSTRUMENTTYPE"].starts_with("DI-"), "{}", r["INSTRUMENTTYPE"]);
         let r = run(&[("INSTRUMENT", "X500R QTOF"), ("INSTRUMENTTYPE", "ESI-QTOF")]);
         assert!(r["INSTRUMENTTYPE"].starts_with("LC-"), "{}", r["INSTRUMENTTYPE"]);
+        let r = run(&[("INSTRUMENT", "X500R QTOF"), ("INSTRUMENTTYPE", "ESI-QTOF"),
+                      (crate::globals_vars::INSTRUMENT_HINTS_KEY, "MSV000094528")]);
+        assert!(r["INSTRUMENTTYPE"].starts_with("DI-"), "{}", r["INSTRUMENTTYPE"]);
     }
 
     #[test]

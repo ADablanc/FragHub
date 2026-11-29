@@ -226,6 +226,11 @@ pub static DIRECT_INJECTION_COMMENT_PATTERN: Lazy<Regex> = Lazy::new(|| Regex::n
     r"(?i)\bdirect[\s_-]*(?:infusion|injection|inlet|insertion)\b|\bflow[\s_-]*injection\b|\b(?:injected|introduced|infused|analy[sz]ed)\s+by\s+(?:direct\s+)?infusion\b"
 ).unwrap());
 
+/// Jeu de données MassIVE (« MSV000094528 ») lu dans le champ DATASET_ID (key_to_convert.csv : dataset_id, rangé
+/// dans INSTRUMENT_HINTS) : bibliothèque MSnLib, acquise en flow injection sans colonne (Brungs et al. 2025), alors
+/// que ses fichiers ne le disent nulle part. Pas dans COMMENT : MassBank y cite des jeux MassIVE faits en LC.
+pub static MASSIVE_DATASET_PATTERN: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)\bMSV\d+\b").unwrap());
+
 /// Règle UNIQUE « ce spectre est-il en injection directe (DI) ? », pour le tri des sorties (POS_DI, NEG_DI...) :
 /// le type d'instrument contient le mot DI (ajouté par la normalisation de l'instrument), et le spectre n'est pas
 /// GC (la règle GC passe avant). Pour tout le reste du traitement, un spectre DI suit les règles du LC.
@@ -269,6 +274,9 @@ mod tests {
         assert!(DIRECT_INJECTION_COMMENT_PATTERN.is_match("Sample was analyzed by direct infusion method."));
         assert!(DIRECT_INJECTION_COMMENT_PATTERN.is_match("HBM4EU; Flow Injection"));
         assert!(!DIRECT_INJECTION_COMMENT_PATTERN.is_match("insulin infusion study"));
+        assert!(MASSIVE_DATASET_PATTERN.is_match("MSV000094528"));
+        assert!(MASSIVE_DATASET_PATTERN.is_match("Orbitrap MSV000094528"));
+        assert!(!MASSIVE_DATASET_PATTERN.is_match("MSVX"));
     }
 
     #[test]

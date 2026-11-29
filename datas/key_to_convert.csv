@@ -112,6 +112,7 @@ cone_voltage;insourcevoltage
 copyright;copyright
 database-id;spectrumid
 datacollector;datacollector
+dataset_id;instrument_hints
 date;recorddate
 db;spectrumid
 db#;spectrumid

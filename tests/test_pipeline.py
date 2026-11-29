@@ -73,7 +73,7 @@ DEFAULTS = dict(
     remove_spectrum_under_entropy_score=1.0, remove_spectrum_under_entropy_score_value=0.5, keep_mz_in_range=1.0,
     keep_mz_in_range_from_mz=50.0, keep_mz_in_range_to_mz=2000.0, check_minimum_of_high_peaks_requiered=1.0,
     check_minimum_of_high_peaks_requiered_intensity_percent=5.0, check_minimum_of_high_peaks_requiered_no_peaks=2.0,
-    calculate_de_novo=0.0, de_novo_ppm_tolerance=10.0, csv=1.0, msp=1.0, json=1.0, mzspeclib_json=0.0,
+    ms2_chemical_crash_test=1.0, calculate_de_novo=0.0, de_novo_ppm_tolerance=10.0, csv=1.0, msp=1.0, json=1.0, mzspeclib_json=0.0,
     reset_updates=0.0)
 
 
@@ -585,6 +585,14 @@ def test_filtres_desactives(engine, tmp_path):
         "UN_SEUL_PIC_INTENSE": "56.0495 1;69.0447 1;83.0604 1;110.0713 2;138.0662 100",
         "PIC_AU_DESSUS": "56.0495 20;69.0447 15;83.0604 10;110.0713 60;138.0662 100;250.1234 50",
         "PIC_HORS_PLAGE": "41.0386 30;56.0495 20;69.0447 15;83.0604 10;110.0713 60;138.0662 100"}
+
+
+def test_crash_test_chimique_desactive(engine, tmp_path):
+    """Filtre ms2_chemical_crash_test désactivé : le spectre aux fragments impossibles est gardé."""
+    source = write(tmp_path, "a.msp", DELETIONS["ms2_chemical_crash_test"][0])
+    assert run_ok(engine, tmp_path / "actif", [source]).deletion_file("D_FRAGMENTS_IMPOSSIBLES") == "ms2_chemical_crash_test"
+    off = run_ok(engine, tmp_path / "inactif", [source], ms2_chemical_crash_test=0.0)
+    assert sorted(off.kept) == ["D_FRAGMENTS_IMPOSSIBLES"] and off.deleted == {}
 
 
 def test_seuils_des_filtres(engine, tmp_path):

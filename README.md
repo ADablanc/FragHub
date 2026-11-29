@@ -178,6 +178,9 @@ Deletes the spectrum if fewer than N peaks reach the given percentage of the hig
 **remove_spectrum_under_entropy_score** (default: 0.5)<br>
 Deletes the spectrum if its normalized spectral entropy (between 0 and 1, [Li et al. 2021](https://doi.org/10.1038/s41592-021-01331-z)), computed on the filtered peaks, is below the score. The entropy of every spectrum is written in the ENTROPY field.<br>
 
+**ms2_chemical_crash_test**<br>
+Deletes the spectrum if none of its 2 most intense fragments (more than 17 Da from the precursor) can come from the precursor formula, within 20 ppm. Applied after the molecule calculation.<br>
+
 When a filter removes all the peaks of a spectrum, the spectrum is deleted. Deleted spectra are listed in the DELETED_SPECTRUMS folder, one file per reason.
 
 ## REQUIRED CSV FILE
