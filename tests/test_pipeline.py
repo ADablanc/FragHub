@@ -7,7 +7,7 @@ prend moins d'une seconde. Chaque test vérifie un résultat précis : tel spect
 supprimé avec tel motif, complété avec telle valeur.
 
 Ces tests couvrent ce que le test de bout en bout (test_bout_en_bout.py) ne peut pas garantir avec son jeu d'entrée :
-tous les motifs de suppression, les douze bibliothèques de sortie, le mode mise à jour, l'arrêt en cours de run, les
+tous les motifs de suppression, les bibliothèques de sortie, le mode mise à jour, l'arrêt en cours de run, les
 options de sortie et les filtres désactivés.
 
 Ils utilisent le moteur COMPILÉ installé dans .venv, pas les sources Rust : après une modification du Rust, il faut
@@ -412,11 +412,12 @@ def test_doublons_le_plus_complet_garde_et_complete(engine, tmp_path):
 
 
 # ---------------------------------------------------------------------------------------------------------------
-# Sorties : les douze bibliothèques
+# Sorties : les bibliothèques
 # ---------------------------------------------------------------------------------------------------------------
-def test_douze_bibliotheques(engine, tmp_path):
+def test_bibliotheques_de_sortie(engine, tmp_path):
     """POS / NEG × LC / GC / DI × expérimental / in silico : chaque spectre dans sa bibliothèque, dans les trois
-    formats de sortie."""
+    formats de sortie. Les spectres DI sont écrits dans les fichiers LC (pas de fichier DI) et gardent leur type
+    d'instrument DI-…"""
     ei_pos, ei_neg = [(55, 20), (67, 15), (82, 30), (109, 60), (194, 100)], [(69, 20), (137, 15), (153, 30), (273, 60), (302, 100)]
     gc = dict(Instrument_type="GC-EI-TOF", Precursor_type=None, PrecursorMZ=None)   # GC : ni adduit ni précurseur
     di = dict(Instrument_type="DI-ESI-QTOF")
@@ -431,21 +432,25 @@ def test_douze_bibliotheques(engine, tmp_path):
         msp("NEG_DI", mol=Q, **di), msp("NEG_DI_In_Silico", mol=Q, **di, **predicted),
     ]
     result = run_ok(engine, tmp_path / "out", [write(tmp_path, "tout.msp", "".join(spectra))])
-    libraries = sorted(spectrum_id(s) for s in spectra)
-    assert {sid: row["LIB"] for sid, row in result.kept.items()} == {lib: lib for lib in libraries}
+    output_file = lambda sid: sid.replace("_DI", "_LC")   # DI écrit avec le LC
+    assert {sid: row["LIB"] for sid, row in result.kept.items()} == {spectrum_id(s): output_file(spectrum_id(s)) for s in spectra}
     assert result.deleted == {}
     for sid, row in result.kept.items():
         assert row["PREDICTED"] == ("true" if sid.endswith("In_Silico") else "false"), sid
         assert row["IONMODE"] == ("positive" if sid.startswith("POS") else "negative"), sid
-    # Un fichier par bibliothèque dans chaque format ; chacun contient son spectre
-    for lib in libraries:
+    for sid, row in result.kept.items():
+        assert row["INSTRUMENTTYPE"].startswith("DI-") == ("_DI" in sid), sid
+    # Un fichier par bibliothèque LC / GC dans chaque format ; un fichier LC contient aussi le spectre DI (après le LC)
+    for lib in sorted({output_file(spectrum_id(s)) for s in spectra}):
         mode = lib[:3]
+        expected = [lib] + ([lib.replace("_LC", "_DI")] if "_LC" in lib else [])
         with open(os.path.join(result.out, "JSON", mode, lib + ".json"), encoding="utf-8") as f:
-            assert [s["SPECTRUMID"] for s in json.load(f)] == [lib]
+            assert [s["SPECTRUMID"] for s in json.load(f)] == expected
         with open(os.path.join(result.out, "MSP", mode, lib.replace("_In_Silico", "_insilico") + ".msp"), encoding="utf-8") as f:
             text = f.read()
-        assert text.count("NAME: ") == 1 and "SPECTRUMID=%s;" % lib in text
-    assert len(result.files()) == 36
+        assert text.count("NAME: ") == len(expected) and all("SPECTRUMID=%s;" % sid in text for sid in expected)
+    assert len(result.files()) == 24
+    assert not [f for f in result.files() if "_DI" in f]
     # Spectre GC expérimental : pas d'adduit ni de m/z de précurseur, et ce n'est pas un motif de suppression
     assert (result.kept["POS_GC"]["PRECURSORTYPE"], result.kept["POS_GC"]["PRECURSORMZ"]) == ("NOT FOUND", "NOT FOUND")
     assert result.kept["POS_GC"]["PEAKS_LIST"] == "55 0.2;67 0.15;82 0.3;109 0.6;194 1"

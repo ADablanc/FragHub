@@ -142,7 +142,7 @@ quercétine) fabriquée par le test : pas besoin de la vraie base, et un run pre
 Chaque test vérifie un résultat précis, par exemple :
 - le même spectre écrit en MSP, MGF, JSON, JSONL et CSV donne les mêmes pics et les mêmes champs ;
 - chaque motif de suppression envoie le spectre dans le bon fichier de `DELETED_SPECTRUMS` ;
-- chacune des douze bibliothèques (POS / NEG × LC / GC / DI × expérimental / in silico) reçoit son spectre ;
+- chacune des douze bibliothèques (POS / NEG × LC / GC / DI × expérimental / in silico) reçoit son spectre ; les spectres DI sont écrits dans les fichiers LC (pas de fichier DI) ;
 - un deuxième run sur le même dossier n'ajoute que les nouveaux spectres ; un arrêt remet le dossier comme avant ;
 - un filtre désactivé ne supprime plus rien.
 

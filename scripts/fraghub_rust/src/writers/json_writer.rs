@@ -2,6 +2,7 @@
 //! Écriture des fichiers JSON (un tableau de spectres par fichier).
 use pyo3::prelude::*;
 use crate::spectrum::Spectrum;
+use std::borrow::Borrow;
 use std::fs::{self, OpenOptions};
 use std::io::{Write, Seek, SeekFrom, Read};
 use std::path::Path;
@@ -21,7 +22,7 @@ static RE_2: Lazy<Regex> = Lazy::new(|| Regex::new(r#"\[\n\s*(-?[\d\.eE\+\-]+),\
 /// # Arguments
 /// * `py` (Python) : Token d'accès au GIL.
 /// * `update` (bool) : Indicateur pour savoir s'il faut écraser ou ajouter (append) au fichier existant.
-/// * `libs` (&Libraries) : les 12 bibliothèques (POS/NEG × LC/GC/DI × expérimental/in silico).
+/// * `libs` (&Libraries) : les 12 bibliothèques ; écrites en 8 fichiers, la DI avec le LC (Libraries::output_tables).
 /// * `output_directory` (&str) : Dossier cible.
 /// * `progress_callback`, `total_items_callback`, `prefix_callback`, `item_type_callback` : Callbacks UI.
 ///
@@ -32,20 +33,17 @@ pub fn writting_json_processing(
     py: Python, update: bool, libs: &crate::splitter::Libraries, ordered_columns: Vec<String>, output_directory: &str, progress_callback: Option<PyObject>, total_items_callback: Option<PyObject>, prefix_callback: Option<PyObject>, item_type_callback: Option<PyObject>,
 ) -> PyResult<()> {
 
-    let tasks: Vec<(&[Spectrum], &str, &str)> = vec![
-        (&libs.pos_lc, "POS_LC.json", "POS"),
-        (&libs.pos_gc, "POS_GC.json", "POS"),
-        (&libs.neg_lc, "NEG_LC.json", "NEG"),
-        (&libs.neg_gc, "NEG_GC.json", "NEG"),
-        (&libs.pos_lc_insilico, "POS_LC_In_Silico.json", "POS"),
-        (&libs.pos_gc_insilico, "POS_GC_In_Silico.json", "POS"),
-        (&libs.neg_lc_insilico, "NEG_LC_In_Silico.json", "NEG"),
-        (&libs.neg_gc_insilico, "NEG_GC_In_Silico.json", "NEG"),
-        // Injection directe (DI)
-        (&libs.pos_di, "POS_DI.json", "POS"),
-        (&libs.neg_di, "NEG_DI.json", "NEG"),
-        (&libs.pos_di_insilico, "POS_DI_In_Silico.json", "POS"),
-        (&libs.neg_di_insilico, "NEG_DI_In_Silico.json", "NEG"),
+    // Injection directe (DI) écrite avec le LC : pas de fichier DI (le rapport garde LC et DI séparés)
+    let out = libs.output_tables();
+    let tasks: Vec<(&[&Spectrum], &str, &str)> = vec![
+        (&out.pos_lc, "POS_LC.json", "POS"),
+        (&out.pos_gc, "POS_GC.json", "POS"),
+        (&out.neg_lc, "NEG_LC.json", "NEG"),
+        (&out.neg_gc, "NEG_GC.json", "NEG"),
+        (&out.pos_lc_insilico, "POS_LC_In_Silico.json", "POS"),
+        (&out.pos_gc_insilico, "POS_GC_In_Silico.json", "POS"),
+        (&out.neg_lc_insilico, "NEG_LC_In_Silico.json", "NEG"),
+        (&out.neg_gc_insilico, "NEG_GC_In_Silico.json", "NEG"),
     ];
 
     let total_items: usize = tasks.iter().map(|(list, _, _)| list.len()).sum();
@@ -69,7 +67,7 @@ pub fn writting_json_processing(
             fs::create_dir_all(&path_dir).map_err(|e| e.to_string())?;
             let file_path = path_dir.join(filename);
 
-            write_json_file(data_list, &ordered_columns, &file_path, update, &|n, b| {
+            write_json_file(*data_list, &ordered_columns, &file_path, update, &|n, b| {
                 let current = global_processed.fetch_add(n, Ordering::Relaxed) + n;
                 let bytes = global_bytes.fetch_add(b, Ordering::Relaxed) + b;
                 if let Some(ref cb) = progress_cb {
@@ -166,8 +164,8 @@ fn json_item(spec: &Spectrum, columns: &[String]) -> String {
 /// Écrit (ou complète en mode mise à jour) un fichier JSON : tableau de spectres.
 /// `progress(n, octets)` après n spectres écrits (et les octets des spectres) ; `before_close()` juste avant
 /// d'écrire le « ] » final.
-pub(crate) fn write_json_file(
-    data_list: &[Spectrum],
+pub(crate) fn write_json_file<S: Borrow<Spectrum> + Sync>(
+    data_list: &[S],
     ordered_columns: &[String],
     file_path: &Path,
     update: bool,
@@ -214,7 +212,7 @@ pub(crate) fn write_json_file(
             let mut out = Vec::with_capacity(chunk.len() * 2048);
             for (k, spec) in chunk.iter().enumerate() {
                 let i = base + c * WRITE_CHUNK + k; // position du spectre dans le fichier
-                out.extend_from_slice(json_item(spec, ordered_columns).as_bytes());
+                out.extend_from_slice(json_item(spec.borrow(), ordered_columns).as_bytes());
                 if i < len - 1 { out.extend_from_slice(b",\n"); } else { out.extend_from_slice(b"\n"); }
             }
             out

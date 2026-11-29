@@ -5,6 +5,7 @@
 //! obtenus sont identiques.
 use pyo3::prelude::*;
 use crate::spectrum::Spectrum;
+use std::borrow::Borrow;
 use crate::spectra_to_msp::msp_text;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -19,7 +20,7 @@ use super::{WRITE_CHUNK, WRITE_CHUNKS_PER_ROUND};
 ///
 /// # Arguments
 /// * `py` (Python) : Token d'accès au GIL.
-/// * `libs` (&Libraries) : les 12 bibliothèques (POS/NEG × LC/GC/DI × expérimental/in silico).
+/// * `libs` (&Libraries) : les 12 bibliothèques ; écrites en 8 fichiers, la DI avec le LC (Libraries::output_tables).
 /// * `output_directory` (&str) : Dossier cible.
 /// * `update` (bool) : Indicateur pour savoir s'il faut écraser ou ajouter (append) au fichier existant.
 /// * `progress_callback`, `total_items_callback`, `prefix_callback`, `item_type_callback` : Callbacks UI.
@@ -31,20 +32,17 @@ pub fn writting_msp_processing(
     py: Python, libs: &crate::splitter::Libraries, output_directory: &str, update: bool, progress_callback: Option<PyObject>, total_items_callback: Option<PyObject>, prefix_callback: Option<PyObject>, item_type_callback: Option<PyObject>,
 ) -> PyResult<()> {
 
-    let tasks: Vec<(&[Spectrum], &str, &str)> = vec![
-        (&libs.pos_lc, "POS_LC.msp", "POS"),
-        (&libs.pos_lc_insilico, "POS_LC_insilico.msp", "POS"),
-        (&libs.pos_gc, "POS_GC.msp", "POS"),
-        (&libs.pos_gc_insilico, "POS_GC_insilico.msp", "POS"),
-        (&libs.neg_lc, "NEG_LC.msp", "NEG"),
-        (&libs.neg_lc_insilico, "NEG_LC_insilico.msp", "NEG"),
-        (&libs.neg_gc, "NEG_GC.msp", "NEG"),
-        (&libs.neg_gc_insilico, "NEG_GC_insilico.msp", "NEG"),
-        // Injection directe (DI)
-        (&libs.pos_di, "POS_DI.msp", "POS"),
-        (&libs.pos_di_insilico, "POS_DI_insilico.msp", "POS"),
-        (&libs.neg_di, "NEG_DI.msp", "NEG"),
-        (&libs.neg_di_insilico, "NEG_DI_insilico.msp", "NEG"),
+    // Injection directe (DI) écrite avec le LC : pas de fichier DI (le rapport garde LC et DI séparés)
+    let out = libs.output_tables();
+    let tasks: Vec<(&[&Spectrum], &str, &str)> = vec![
+        (&out.pos_lc, "POS_LC.msp", "POS"),
+        (&out.pos_lc_insilico, "POS_LC_insilico.msp", "POS"),
+        (&out.pos_gc, "POS_GC.msp", "POS"),
+        (&out.pos_gc_insilico, "POS_GC_insilico.msp", "POS"),
+        (&out.neg_lc, "NEG_LC.msp", "NEG"),
+        (&out.neg_lc_insilico, "NEG_LC_insilico.msp", "NEG"),
+        (&out.neg_gc, "NEG_GC.msp", "NEG"),
+        (&out.neg_gc_insilico, "NEG_GC_insilico.msp", "NEG"),
     ];
 
     let total_items: usize = tasks.iter().map(|(list, _, _)| list.len()).sum();
@@ -67,7 +65,7 @@ pub fn writting_msp_processing(
             fs::create_dir_all(&path_dir).map_err(|e| e.to_string())?;
             let file_path = path_dir.join(filename);
 
-            write_msp_file(data_list, &file_path, update, &|n, b| {
+            write_msp_file(*data_list, &file_path, update, &|n, b| {
                 let current = global_processed.fetch_add(n, Ordering::Relaxed) + n;
                 let bytes = global_bytes.fetch_add(b, Ordering::Relaxed) + b;
                 if let Some(ref cb) = progress_cb {
@@ -87,8 +85,8 @@ pub fn writting_msp_processing(
 
 /// Écrit (ou complète en mode mise à jour) un fichier MSP : chaque spectre, suivi d'une ligne vide.
 /// `progress(n, octets)` après n spectres écrits (et les octets correspondants).
-pub(crate) fn write_msp_file(
-    data_list: &[Spectrum],
+pub(crate) fn write_msp_file<S: Borrow<Spectrum> + Sync>(
+    data_list: &[S],
     file_path: &Path,
     update: bool,
     progress: &(dyn Fn(usize, u64) + Sync),
@@ -103,7 +101,7 @@ pub(crate) fn write_msp_file(
         let buffers: Vec<Vec<u8>> = round.par_chunks(WRITE_CHUNK).map(|chunk| {
             let mut out = Vec::with_capacity(chunk.len() * 4096);
             for spec in chunk {
-                out.extend_from_slice(msp_text(spec).as_bytes());
+                out.extend_from_slice(msp_text(spec.borrow()).as_bytes());
                 out.extend_from_slice(b"\n\n");
             }
             out

@@ -120,7 +120,7 @@ When the type kept has no LC, GC or CE, the ionization decides (ESI -> LC, it is
 
 ## Direct injection (DI) libraries
 
-Spectra acquired without chromatography (word `DI` in the type or the ionization, `Flow-injection`, `direct infusion`, `FIA` in the instrument fields, or an explicit sentence in the comment such as MassBank's `The sample was injected by direct infusion.`) get `DI` instead of `LC` in their type (`DI-ESI-QTOF`) and are written in new `POS_DI` / `NEG_DI` files (and their in silico versions) in CSV, MSP, JSON and mzSpecLib, with their own branch in the report. PTR instruments are DI in the instrument tree. Apart from the output files, DI spectra follow the LC rules (adduct required).
+Spectra acquired without chromatography (word `DI` in the type or the ionization, `Flow-injection`, `direct infusion`, `FIA` in the instrument fields, or an explicit sentence in the comment such as MassBank's `The sample was injected by direct infusion.`) get `DI` instead of `LC` in their type (`DI-ESI-QTOF`) and have their own branch in the report. In the output files (CSV, MSP, JSON and mzSpecLib), they are written in the LC files (`POS_LC`, `NEG_LC` and their in silico versions), after the LC spectra: there is no DI file. PTR instruments are DI in the instrument tree. Apart from the output files, DI spectra follow the LC rules (adduct required).
 
 ## `QQ` searched as `QQQ` in the instrument tree
 
@@ -168,7 +168,7 @@ A filter or de novo field that is empty or not a number (`abc`, `1,234,5`, a neg
 
 ## Automatic tests
 
-(`TESTS.md`, `python run_tests.py`): unit tests of the Rust engine (`cargo test`), of the Python scripts (`pytest`) and of the interface (`vitest`: every tab, the progress screen, the start of a run, with Electron and the server replaced by fakes), tests of the whole engine on a few hand-written spectra with a two-molecule database (every deletion reason, the twelve output libraries, update, stop, options), and an end-to-end test that compares every output file with a reference.
+(`TESTS.md`, `python run_tests.py`): unit tests of the Rust engine (`cargo test`), of the Python scripts (`pytest`) and of the interface (`vitest`: every tab, the progress screen, the start of a run, with Electron and the server replaced by fakes), tests of the whole engine on a few hand-written spectra with a two-molecule database (every deletion reason, the output libraries (DI written in the LC files), update, stop, options), and an end-to-end test that compares every output file with a reference.
 
 ## Structure of the spectrum tried before the database when its InChI cannot be computed
 

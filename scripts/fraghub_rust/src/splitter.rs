@@ -15,6 +15,16 @@ pub struct Libraries {
     pub neg_di: Vec<Spectrum>, pub neg_di_insilico: Vec<Spectrum>,
 }
 
+/// Les 8 tables écrites dans les fichiers de sortie : les spectres DI (injection directe) sont écrits avec le LC
+/// (POS_LC, NEG_LC... : LC d'abord, puis DI), il n'y a pas de fichier DI. Le rapport, lui, garde LC et DI séparés
+/// (il lit Libraries). Des références vers les spectres de Libraries : rien n'est copié.
+pub struct OutputTables<'a> {
+    pub pos_lc: Vec<&'a Spectrum>, pub pos_lc_insilico: Vec<&'a Spectrum>,
+    pub pos_gc: Vec<&'a Spectrum>, pub pos_gc_insilico: Vec<&'a Spectrum>,
+    pub neg_lc: Vec<&'a Spectrum>, pub neg_lc_insilico: Vec<&'a Spectrum>,
+    pub neg_gc: Vec<&'a Spectrum>, pub neg_gc_insilico: Vec<&'a Spectrum>,
+}
+
 /// Séparation d'une bibliothèque.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Separation { Lc, Gc, Di }
@@ -45,6 +55,20 @@ impl Libraries {
         [&mut self.pos_lc, &mut self.pos_lc_insilico, &mut self.pos_gc, &mut self.pos_gc_insilico,
          &mut self.pos_di, &mut self.pos_di_insilico, &mut self.neg_lc, &mut self.neg_lc_insilico,
          &mut self.neg_gc, &mut self.neg_gc_insilico, &mut self.neg_di, &mut self.neg_di_insilico]
+    }
+
+    /// Tables des fichiers de sortie : DI écrit avec le LC (voir OutputTables).
+    pub fn output_tables(&self) -> OutputTables<'_> {
+        OutputTables {
+            pos_lc: self.pos_lc.iter().chain(&self.pos_di).collect(),
+            pos_lc_insilico: self.pos_lc_insilico.iter().chain(&self.pos_di_insilico).collect(),
+            pos_gc: self.pos_gc.iter().collect(),
+            pos_gc_insilico: self.pos_gc_insilico.iter().collect(),
+            neg_lc: self.neg_lc.iter().chain(&self.neg_di).collect(),
+            neg_lc_insilico: self.neg_lc_insilico.iter().chain(&self.neg_di_insilico).collect(),
+            neg_gc: self.neg_gc.iter().collect(),
+            neg_gc_insilico: self.neg_gc_insilico.iter().collect(),
+        }
     }
 
     /// Tous les spectres : LC et GC dans l'ordre d'avant (POS LC, POS GC, NEG LC, NEG GC, expérimental puis in
@@ -136,6 +160,12 @@ mod tests {
         }
         assert_eq!((libs.pos_lc.len(), libs.pos_di.len(), libs.neg_di_insilico.len(), libs.neg_gc.len(), libs.pos_gc_insilico.len()), (1, 1, 1, 1, 1));
         assert_eq!(libs.all_spectra().count(), 5);
+        // Fichiers de sortie : DI écrit avec le LC (LC d'abord), rien de copié
+        let out = libs.output_tables();
+        assert_eq!((out.pos_lc.len(), out.neg_lc_insilico.len(), out.neg_gc.len(), out.pos_gc_insilico.len()), (2, 1, 1, 1));
+        assert_eq!(out.pos_lc[0].metadata["INSTRUMENTTYPE"], "LC-ESI-QTOF");
+        assert_eq!(out.pos_lc[1].metadata["INSTRUMENTTYPE"], "DI-ESI-QTOF");
+        assert!(std::ptr::eq(out.pos_lc[1], &libs.pos_di[0]));
     }
 
     #[test]

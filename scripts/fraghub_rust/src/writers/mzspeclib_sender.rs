@@ -24,20 +24,17 @@ pub(super) const SEND_CHUNK: usize = 1000;
 pub fn sending_mzspeclib_processing(
     py: Python, update: bool, libs: &crate::splitter::Libraries, ordered_columns: &[String], output_directory: &str, sink: &PyObject, check_stop: &dyn Fn() -> PyResult<()>, progress_callback: Option<PyObject>, total_items_callback: Option<PyObject>, prefix_callback: Option<PyObject>, item_type_callback: Option<PyObject>,
 ) -> PyResult<()> {
-    let tasks: [(&[Spectrum], &str, &str); 12] = [
-        (&libs.pos_lc, "POS_LC", "POS"),
-        (&libs.pos_lc_insilico, "POS_LC_insilico", "POS"),
-        (&libs.pos_gc, "POS_GC", "POS"),
-        (&libs.pos_gc_insilico, "POS_GC_insilico", "POS"),
-        (&libs.neg_lc, "NEG_LC", "NEG"),
-        (&libs.neg_lc_insilico, "NEG_LC_insilico", "NEG"),
-        (&libs.neg_gc, "NEG_GC", "NEG"),
-        (&libs.neg_gc_insilico, "NEG_GC_insilico", "NEG"),
-        // Injection directe (DI)
-        (&libs.pos_di, "POS_DI", "POS"),
-        (&libs.pos_di_insilico, "POS_DI_insilico", "POS"),
-        (&libs.neg_di, "NEG_DI", "NEG"),
-        (&libs.neg_di_insilico, "NEG_DI_insilico", "NEG"),
+    // Injection directe (DI) écrite avec le LC : pas de fichier DI (le rapport garde LC et DI séparés)
+    let out = libs.output_tables();
+    let tasks: [(&[&Spectrum], &str, &str); 8] = [
+        (&out.pos_lc, "POS_LC", "POS"),
+        (&out.pos_lc_insilico, "POS_LC_insilico", "POS"),
+        (&out.pos_gc, "POS_GC", "POS"),
+        (&out.pos_gc_insilico, "POS_GC_insilico", "POS"),
+        (&out.neg_lc, "NEG_LC", "NEG"),
+        (&out.neg_lc_insilico, "NEG_LC_insilico", "NEG"),
+        (&out.neg_gc, "NEG_GC", "NEG"),
+        (&out.neg_gc_insilico, "NEG_GC_insilico", "NEG"),
     ];
     let total_items: usize = tasks.iter().map(|(list, _, _)| list.len()).sum();
     if total_items == 0 { return Ok(()); }

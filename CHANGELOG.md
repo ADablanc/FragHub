@@ -17,7 +17,7 @@ All notable changes to this project will be documented in this file.
   - **Collision energy**: also read from names and comments, and written the same way everywhere (unit kept, `NCE`, `Ramp` / `Stepped`).
   - **Fragmentation method**: read from the instrument, origin or name when its field is empty.
   - **Instruments**: instrument tree regenerated from the corrected spreadsheet; LC/GC completed from the ionization; better search when several brands are cited; `QQ` searched as `QQQ`.
-  - **Direct injection**: new `POS_DI` / `NEG_DI` libraries; MALDI, FAB and FD spectra are DI, and so is MSnLib (MassIVE `DATASET_ID`, acquired by flow injection).
+  - **Direct injection**: DI spectra (type `DI-…`) are counted apart in the report and written in the LC files; MALDI, FAB and FD spectra are DI, and so is MSnLib (MassIVE `DATASET_ID`, acquired by flow injection).
   - **Molecule normalization**: standard InChI / InChIKey of the desalted, neutralized molecule; SMILES written as the RDKit canonical tautomer; the spectrum's own SMILES is tried before the database's; InChI mixtures of same-formula components (`2C…`) are desalted with the m/z of each spectrum.
   - **RDKit cache**: rows of the internal database marked `RDKIT_VERSION` are reused instead of being recomputed, with identical results (`FRAGHUB_RDKIT_CACHE=0` turns it off).
   - **Internal database**: re-normalized like the spectra, NPClassifier classes recomputed, one row per InChIKey, 325 112 molecules added, names cleaned with PubChem. Version 2026-11-25 published on Zenodo ([10.5281/zenodo.24535407](https://doi.org/10.5281/zenodo.24535407)), downloaded at first start and updated with FragHub.
