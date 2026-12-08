@@ -1,7 +1,7 @@
 # Change Log
 All notable changes to this project will be documented in this file.
 
-- **19_06_2026** (Version 2.0.0 Major Update):
+- **08_12_2026** (Version 2.0.0 Major Update):
   - **Rust Core Engine**: Completely rewrote the data processing pipeline (parsers, molecule derivation, filters, writers) in Rust via PyO3, replacing the pure Python implementation for massively increased high-throughput processing speed.
   - **Headless CLI Mode**: Introduced a new `--cli` mode to run FragHub without the graphical interface, ideal for servers and automated data pipelines. Features advanced real-time metrics (ETA, speed) and a `--quiet` flag.
   - **Recursive Directory Parsing**: Added input resolution in CLI mode to automatically scan entire folder structures and batch-process valid MS files.
@@ -32,7 +32,9 @@ All notable changes to this project will be documented in this file.
   - **Interface**: invalid fields shown and blocking START, server errors shown, no duplicate input file, source database guessed from the file name, progress report keeps its position when scrolled up; `Total deletions` complete; MS2 low resolution and MS2 chemical crash test filters can be turned off (`low_resolution_ms2`, `ms2_chemical_crash_test`, also in the command line); file reading and writing progress shown in MB/s or GB/s.
   - **HTML report redesigned**: sober layout with numbered sections, tables readable offline (input files, parameters, removed spectra, output libraries, classified spectra) and figures (removal reasons, library tree, source databases and their intersections, chemical classes, instruments, metadata completeness); internal database version and DOI, RDKit version; broken layout and library tree fixed.
   - **Command line**: source database guessed from the file name (same rules as the interface); output redirected to a file no longer stops on the progress bar characters (UTF-8).
+  - **Installers**: packages for Windows, macOS and Linux; assisted installation where the platform allows it: choice of the installation folder, desktop and menu shortcuts, installation details with the list of files, option to launch FragHub at the end, uninstaller in the installation folder.
   - **Automatic tests**: `python run_tests.py` (Rust, Python, interface and end-to-end tests).
+  - **Benchmark**: Python 1.x vs Rust 2.0 on ALL_GNPS.json: 501.2 s -> 71.5 s (x7.0), memory peak 11.6 GB -> 7.0 GB ([benchmark/README.md](benchmark/README.md)).
   - **Documentation**: README checked against the application, internal database metrics and sunbursts, snapshots of the component diagrams.
   - Details of all these changes: [documentation/CHANGES_2.0.0.md](documentation/CHANGES_2.0.0.md).
 
