@@ -3,11 +3,11 @@ use pyo3::prelude::*;
 use rayon::prelude::*;
 use crate::spectrum::Spectrum;
 
-/// Ajoute les classes chimiques (ClassyFire et NPClassifier) aux spectres.
+/// Adds the chemical classes (ClassyFire and NPClassifier) to the spectra.
 ///
-/// Pour un développeur Python : La même logique ultra-rapide que pour PubChem s'applique ici.
-/// Pas de jointures SQL ou Pandas. Un simple "Lookup" (recherche) en `O(1)` dans le dictionnaire
-/// des ontologies. Si l'INCHIKEY correspond, on transfère la classe chimique.
+/// For a Python developer: the same ultra-fast logic as for PubChem applies here.
+/// No SQL or Pandas joins. A simple `O(1)` lookup in the ontologies
+/// dictionary. If the INCHIKEY matches, the chemical class is copied over.
 pub fn ontologies_completion_processing(
     py: Python,
     mut spectrum_list: Vec<Spectrum>,
@@ -21,15 +21,15 @@ pub fn ontologies_completion_processing(
     if let Some(cb) = &prefix_callback { cb.call1(py, ("Updating ontologies:",))?; }
     if let Some(cb) = &item_type_callback { cb.call1(py, ("rows",))?; }
 
-    // On sauvegarde l'ordre des colonnes
+    // Save the column order
 
 
-    // Contrairement à votre Python qui simulait la progression avec le nombre de clés uniques,
-    // on va faire une vraie progression fluide basée sur le nombre total de lignes.
+    // Unlike your Python code, which simulated the progress with the number of unique keys,
+    // we report a real, smooth progress based on the total number of rows.
     let total_items = spectrum_list.len();
     if let Some(cb) = &total_items_callback { cb.call1(py, (total_items, 0))?; }
 
-    // --- Step 2: Récupération de la base interne (PubChem + ontologies) depuis Rust Global State ---
+    // --- Step 2: Fetching the internal database (PubChem + ontologies) from the Rust Global State ---
     let state = crate::global_state::STATE.read().unwrap();
     let db = &state.compound_db;
 
@@ -37,23 +37,23 @@ pub fn ontologies_completion_processing(
         "CLASSYFIRE_SUPERCLASS", "CLASSYFIRE_CLASS", "CLASSYFIRE_SUBCLASS",
         "NPCLASS_PATHWAY", "NPCLASS_SUPERCLASS", "NPCLASS_CLASS"
     ];
-    // Numéros de colonnes calculés une fois pour toutes (None si la colonne n'existe pas dans la base)
+    // Column numbers computed once and for all (None if the column does not exist in the database)
     let column_ids: Vec<(&str, Option<usize>)> = columns_to_update.iter().map(|c| (*c, db.column_id(c))).collect();
 
     let mut processed = 0;
     let chunk_size = 500;
 
-    // --- Step 3: Boucle de mise à jour (Multithreaded) ---
+    // --- Step 3: Update loop (Multithreaded) ---
     for chunk in spectrum_list.chunks_mut(chunk_size) {
-        crate::stop::check()?; // arrêt demandé (stop.rs)
+        crate::stop::check()?; // stop requested (stop.rs)
         py.allow_threads(|| {
             chunk.par_iter_mut().for_each(|spec| {
-                // Par défaut, on initialise tout à "NOT FOUND" comme dans votre code Python
+                // By default, everything is set to "NOT FOUND" as in your Python code
                 for col in &columns_to_update {
                     spec.metadata.insert(col.to_string(), "NOT FOUND".to_string());
                 }
 
-                // Si on a un INCHIKEY valide, on cherche dans la base de données
+                // If we have a valid INCHIKEY, look it up in the database
                 let inchikey = spec.metadata.get("INCHIKEY").cloned().unwrap_or_default();
 
                 if !inchikey.is_empty() && inchikey.to_lowercase() != "nan" {
@@ -71,7 +71,7 @@ pub fn ontologies_completion_processing(
         });
 
         processed += chunk.len();
-        // Barre de progression
+        // Progress bar
         if let Some(cb) = &progress_callback { cb.call1(py, (processed,))?; }
     }
 

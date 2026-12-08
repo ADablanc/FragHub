@@ -1,5 +1,5 @@
 // src/loaders/mgf_loader.rs
-//! Lecture des fichiers MGF.
+//! Reads MGF files.
 use pyo3::prelude::*;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
@@ -16,14 +16,14 @@ use super::generate_file_hash;
 ///
 /// # Arguments
 /// * `py` (Python) : Token PyO3.
-/// * `mgf_file_path` (&str) : Le chemin vers le fichier MGF.
-/// * `progress_callback` (Option<PyObject>) : Callback pour la progression en octets lus.
-/// * `total_items_callback` (Option<PyObject>) : Callback pour la taille totale en octets.
-/// * `prefix_callback` (Option<PyObject>) : Callback du préfixe.
-/// * `item_type_callback` (Option<PyObject>) : Callback du type d'élément ("bytes").
+/// * `mgf_file_path` (&str) : Path to the MGF file.
+/// * `progress_callback` (Option<PyObject>) : Callback for progress in bytes read.
+/// * `total_items_callback` (Option<PyObject>) : Callback for the total size in bytes.
+/// * `prefix_callback` (Option<PyObject>) : Prefix callback.
+/// * `item_type_callback` (Option<PyObject>) : Item type callback ("bytes").
 ///
 /// # Returns
-/// * `PyResult<Vec<String>>` : Une liste de spectres bruts sous forme de chaînes de caractères.
+/// * `PyResult<Vec<String>>` : A list of raw spectra as strings.
 pub fn load_spectrum_list_from_mgf(
     py: Python,
     mgf_file_path: &str,
@@ -37,7 +37,7 @@ pub fn load_spectrum_list_from_mgf(
     let filename = path.file_name().unwrap_or_default().to_string_lossy().to_string();
 
     let total_bytes = std::fs::metadata(mgf_file_path).map(|m| m.len()).unwrap_or(0);
-    // Progression en octets : l'interface et la ligne de commande l'affichent en MB / GB et MB/s / GB/s
+    // Progress in bytes: the interface and the command line show it in MB / GB and MB/s / GB/s
     let total_size = std::cmp::max(1, total_bytes);
 
     if let Some(cb) = &total_items_callback { let _ = cb.call1(py, (total_size, 0)); }
@@ -56,7 +56,7 @@ pub fn load_spectrum_list_from_mgf(
 
     let mut line = String::with_capacity(1024);
     loop {
-        crate::stop::check()?; // arrêt demandé (stop.rs)
+        crate::stop::check()?; // stop requested (stop.rs)
         line.clear();
         let bytes_read = reader.read_line(&mut line)?;
         if bytes_read == 0 { break; }
@@ -79,8 +79,8 @@ pub fn load_spectrum_list_from_mgf(
                 }
             }
         } else if !trimmed.is_empty() {
-            // Lignes vides ignorées : certains fichiers en mettent entre les pics ; avant, la lecture des pics
-            // s'arrêtait à la première ligne vide (les pics suivants étaient perdus).
+            // Empty lines are skipped: some files put them between peaks; previously, peak reading
+            // stopped at the first empty line (the following peaks were lost).
             buffer.push(trimmed.to_string());
         }
     }

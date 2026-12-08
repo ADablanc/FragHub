@@ -1,32 +1,32 @@
 # build_dataset
 
-Fabrique un **petit jeu de données de test** à partir d'un dossier d'entrée FragHub, pour lancer
-le pipeline en quelques minutes au lieu de plusieurs heures.
+Builds a **small test dataset** from a FragHub input folder, to run
+the pipeline in a few minutes instead of several hours.
 
-Pour chaque fichier `.msp`, `.mgf`, `.json` et `.csv` du dossier, l'outil garde un échantillon
-aléatoire de spectres (tirage uniforme sur tout le fichier) et l'écrit dans un fichier de **même
-nom et même format** dans le dossier de sortie.
+For each `.msp`, `.mgf`, `.json` and `.csv` file of the folder, the tool keeps a random
+sample of spectra (uniform draw over the whole file) and writes it into a file with the **same
+name and same format** in the output folder.
 
-- Les spectres sont recopiés **octet pour octet**, sans réécriture.
-- Le découpage suit les mêmes règles que les lecteurs de FragHub
-  (`scripts/fraghub_rust/src/convertors/loaders.rs`) :
-  - MSP : blocs de lignes séparés par une ligne vide ;
-  - MGF : jusqu'à `END IONS` ;
-  - JSON : objets `{...}` de premier niveau (tableau GNPS ou JSONL) ;
-  - CSV : en-tête + un enregistrement par spectre.
-- Les spectres gardés restent dans leur ordre d'origine.
-- Le tirage est reproductible : même `--seed`, même échantillon.
-- Le dossier d'entrée n'est jamais modifié. L'outil refuse d'écrire à l'intérieur.
+- The spectra are copied **byte for byte**, without rewriting.
+- The splitting follows the same rules as the FragHub readers
+  (`scripts/fraghub_rust/src/convertors/loaders.rs`):
+  - MSP: blocks of lines separated by an empty line;
+  - MGF: up to `END IONS`;
+  - JSON: top-level `{...}` objects (GNPS array or JSONL);
+  - CSV: header + one record per spectrum.
+- The kept spectra stay in their original order.
+- The draw is reproducible: same `--seed`, same sample.
+- The input folder is never modified. The tool refuses to write inside it.
 
-## Utilisation
+## Usage
 
-Depuis la racine du projet :
+From the project root:
 
 ```powershell
-cargo run --release --manifest-path scripts/build_dataset/Cargo.toml -- "C:\chemin\input" [dossier_sortie] [--percent 20 | --per-file 2000] [--seed 42]
+cargo run --release --manifest-path scripts/build_dataset/Cargo.toml -- "C:\path\input" [output_dir] [--percent 20 | --per-file 2000] [--seed 42]
 ```
 
-Par défaut, la sortie est `<dossier_entrée>-sample`, à côté du dossier d'entrée, avec 2000 spectres
-par fichier. Un fichier `_sample_info.txt` (ignoré par FragHub) résume ce qui a été gardé.
+By default, the output is `<input_dir>-sample`, next to the input folder, with 2000 spectra
+per file. A `_sample_info.txt` file (ignored by FragHub) summarizes what was kept.
 
-L'outil n'a aucune dépendance : il compile en quelques secondes.
+The tool has no dependencies: it compiles in a few seconds.

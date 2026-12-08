@@ -9,28 +9,28 @@ use crate::parsers::mgf_parser::mgf_to_dict_processing;
 use crate::parsers::csv_parser::load_and_parse_csv;
 use crate::spectrum::Spectrum;
 
-/// Orchestrateur principal de parsing. Route les fichiers vers le bon parseur (JSON, MSP, MGF, CSV).
+/// Main parsing orchestrator. Routes files to the right parser (JSON, MSP, MGF, CSV).
 ///
-/// Pour un développeur Python : C'est la fonction "Chef d'Orchestre". Elle extrait l'état global 
-/// (les clés de dictionnaire), trie les fichiers par extension, puis lance les bonnes routines
-/// de parsing multi-threadées. Notez l'utilisation de `py.allow_threads(...)` qui libère le GIL
-/// pour permettre à l'interface graphique (Python/Electron) de ne pas se bloquer (freezer) pendant le traitement.
+/// For a Python developer: this is the "conductor" function. It extracts the global state 
+/// (dictionary keys), sorts the files by extension, then launches the right multi-threaded
+/// parsing routines. Note the use of `py.allow_threads(...)`, which releases the GIL
+/// so that the graphical interface (Python/Electron) does not block (freeze) during processing.
 ///
 /// # Arguments
-/// * `py` (Python) : Le token d'accès au GIL Python (fourni par PyO3).
-/// * `input_paths` (Vec<String>) : Liste des chemins absolus vers les fichiers à traiter.
-/// * `progress_callback` (Option<PyObject>) : Callback pour la progression globale.
-/// * `total_items_callback` (Option<PyObject>) : Callback pour indiquer le nombre total d'éléments.
-/// * `prefix_callback` (Option<PyObject>) : Callback pour mettre à jour le message texte de l'UI.
-/// * `item_type_callback` (Option<PyObject>) : Callback pour spécifier le type d'élément traité.
-/// * `step_callback` (Option<PyObject>) : Callback pour indiquer l'étape en cours.
+/// * `py` (Python) : Token for access to the Python GIL (provided by PyO3).
+/// * `input_paths` (Vec<String>) : List of absolute paths to the files to process.
+/// * `progress_callback` (Option<PyObject>) : Callback for overall progress.
+/// * `total_items_callback` (Option<PyObject>) : Callback giving the total number of items.
+/// * `prefix_callback` (Option<PyObject>) : Callback to update the UI text message.
+/// * `item_type_callback` (Option<PyObject>) : Callback to specify the type of item processed.
+/// * `step_callback` (Option<PyObject>) : Callback giving the current step.
 ///
 /// # Returns
-/// * `PyResult<(Vec<Spectrum>, Vec<Spectrum>, Vec<Spectrum>, Vec<Spectrum>)>` : Un tuple de 4 listes
-///   de spectres correspondant aux 4 formats de fichiers (MSP, CSV, JSON, MGF).
-/// Rend la place réservée en trop après la lecture (valeurs inchangées) : la liste des pics est remplie pic par
-/// pic et garde jusqu'au double de la place nécessaire ; les spectres lus restent ensemble en mémoire jusqu'au
-/// nettoyage (c'est le pic de mémoire d'un run).
+/// * `PyResult<(Vec<Spectrum>, Vec<Spectrum>, Vec<Spectrum>, Vec<Spectrum>)>` : A tuple of 4 lists
+///   of spectra matching the 4 file formats (MSP, CSV, JSON, MGF).
+/// Gives back the extra space reserved after reading (values unchanged): the peak list is filled peak by
+/// peak and keeps up to twice the space needed; the spectra read stay together in memory until
+/// cleaning (this is the memory peak of a run).
 fn shrink_spectra(py: Python, spectra: &mut [Spectrum]) {
     py.allow_threads(|| {
         spectra.par_iter_mut().for_each(|spec| {
@@ -68,8 +68,8 @@ pub fn parsing_to_dict_processing(
     let mut mgf_files = Vec::new();
     let mut csv_files = Vec::new();
 
-    // Tri des fichiers par extension, sans tenir compte des majuscules (".MSP", ".Mgf"... : le script
-    // Python les accepte, ils doivent donc être lus ici aussi). ".jsonl" : un spectre JSON par ligne.
+    // Sort files by extension, ignoring case (".MSP", ".Mgf"...: the Python
+    // script accepts them, so they must be read here too). ".jsonl": one JSON spectrum per line.
     for path in input_paths {
         let lower = path.to_lowercase();
         if lower.ends_with(".json") || lower.ends_with(".jsonl") { json_files.push(path); }
@@ -87,7 +87,7 @@ pub fn parsing_to_dict_processing(
 
         for file in json_files {
             let db_name = input_db_names.get(&file).cloned().unwrap_or_else(|| "Unknown".to_string());
-            // .jsonl : lu directement ligne par ligne ; .json : tableau, et ligne par ligne si ce n'est pas un tableau
+            // .jsonl: read directly line by line; .json: array, and line by line if it is not an array
             let rust_strings = if file.to_lowercase().ends_with(".jsonl") {
                 load_spectrum_list_json_2(py, &file, progress_callback.clone(), total_items_callback.clone(), prefix_callback.clone(), item_type_callback.clone())?
             } else {

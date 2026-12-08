@@ -1,5 +1,5 @@
-﻿n;etape;tache;nb_elements;unite;traites;debut_s;duree_s;rss_fin_mo;rss_max_mo;coeurs_cpu_moyen
-0;Démarrage;Chargement des bases internes (au lancement de l'app);;;;;3,30;4038;;
+﻿n;step;task;n_items;unit;processed;start_s;duration_s;rss_end_mb;rss_max_mb;avg_cpu_cores
+0;Startup;Loading the internal databases (at app launch);;;;;3,30;4038;;
 1;-- PARSING JSON TO DICT --;loading [ALL_GNPS.json];2022385992;bytes;2022385992;0,02;3,07;6084;6084;0,9
 2;-- PARSING JSON TO DICT --;Parsing JSON spectrums;418054;spectra;418054;3,08;4,92;6779;6779;2,8
 3;Generating SPLASH IDs;Generating SPLASH IDs for [JSON];418054;spectra;418054;8,02;0,62;6700;6779;7,0

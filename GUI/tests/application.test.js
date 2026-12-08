@@ -1,9 +1,9 @@
-// Tests de la fenêtre principale (app.vue) : réglages par défaut, onglets, lancement d'un run.
+// Tests of the main window (app.vue): default settings, tabs, starting a run.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { mountSuspended } from '@nuxt/test-utils/runtime'
 import { useState } from '#imports'
 import { flushPromises } from '@vue/test-utils'
-import { DEFAULTS } from './outils.js'
+import { DEFAULTS } from './helpers.js'
 
 vi.mock('socket.io-client', () => ({ io: () => ({ on: () => {}, disconnect: () => {} }) }))
 const darkReader = vi.hoisted(() => ({ enable: vi.fn(), disable: vi.fn() }))
@@ -12,7 +12,7 @@ const { default: App } = await import('~/app.vue')
 
 let fetchMock
 beforeEach(() => {
-  // Réglages et état remis à zéro : app.vue pose lui-même ses valeurs par défaut
+  // Settings and state reset: app.vue sets its own default values
   useState('parameters').value = undefined
   useState('isExecuting').value = false
   useState('invalidFields').value = {}
@@ -26,22 +26,22 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-// Réglages effacés dans beforeEach (valeur undefined) : useState de app.vue pose alors ses valeurs par défaut
+// Settings cleared in beforeEach (undefined value): the useState of app.vue then sets its default values
 const mountApp = () => mountSuspended(App)
 
-/** Clic sur START, puis attente du délai de 500 ms qui laisse l'écran de progression se connecter */
+/** Click on START, then wait for the 500 ms delay that lets the progress screen connect */
 async function start(w) {
   vi.useFakeTimers({ toFake: ['setTimeout'] })
   const calls = fetchMock.mock.calls.length
   await w.findAll('button').find((b) => b.text().includes('START')).trigger('click')
-  expect(fetchMock.mock.calls.length).toBe(calls)    // pas avant le délai
+  expect(fetchMock.mock.calls.length).toBe(calls)    // not before the delay
   await vi.advanceTimersByTimeAsync(500)
   vi.useRealTimers()
   await flushPromises()
 }
 
-describe('Fenêtre principale', () => {
-  it('six onglets, INPUT ouvert au départ', async () => {
+describe('Main window', () => {
+  it('six tabs, INPUT open at start', async () => {
     const w = await mountApp()
     const tabs = w.findAll('.v-tab').map((t) => t.text())
     expect(tabs).toEqual(['INPUT', 'OUTPUT', 'Filters', 'De Novo', 'Output settings', 'Projects settings'])
@@ -49,18 +49,18 @@ describe('Fenêtre principale', () => {
     expect(w.text()).toContain('Select input files')
   })
 
-  it('réglages par défaut : ceux attendus par le serveur Python', async () => {
+  it('default settings: those expected by the Python server', async () => {
     await mountApp()
     const p = useState('parameters').value
     for (const [key, value] of Object.entries(DEFAULTS)) expect(p[key], key).toEqual(value)
   })
 
-  it('START : envoie tous les réglages au serveur et affiche la progression', async () => {
+  it('START: sends all the settings to the server and shows the progress', async () => {
     const w = await mountApp()
     const p = useState('parameters')
     p.value.input_directory = ['/d/a.msp']
     p.value.input_db_names = { '/d/a.msp': 'MoNA' }
-    p.value.output_directory = '/sortie'
+    p.value.output_directory = '/output'
     p.value.calculate_de_novo = 1.0
     await start(w)
     expect(useState('isExecuting').value).toBe(true)
@@ -71,12 +71,12 @@ describe('Fenêtre principale', () => {
     expect(options.headers['Content-Type']).toBe('application/json')
     const sent = JSON.parse(options.body)
     expect(sent).toEqual({ ...DEFAULTS, input_directory: ['/d/a.msp'], input_db_names: { '/d/a.msp': 'MoNA' },
-                           output_directory: '/sortie', calculate_de_novo: 1.0 })
+                           output_directory: '/output', calculate_de_novo: 1.0 })
     expect(w.text()).toContain('STOP PROCESS')
   })
 
-  it('run refusé par le serveur : retour aux réglages, avec son message', async () => {
-    // Réponse réelle de FastAPI pour un réglage invalide (422)
+  it('run refused by the server: back to the settings, with its message', async () => {
+    // Real FastAPI response for an invalid setting (422)
     const detail = [{ type: 'float_type', loc: ['body', 'reduce_peak_list_max_peaks'], msg: 'Input should be a valid number' }]
     fetchMock.mockResolvedValue({ ok: false, status: 422, json: async () => ({ detail }) })
     const w = await mountApp()
@@ -84,7 +84,7 @@ describe('Fenêtre principale', () => {
     expect(useState('isExecuting').value).toBe(false)
     expect(w.find('.start-alert').text())
       .toContain('FragHub server refused the run: reduce_peak_list_max_peaks: Input should be a valid number')
-    // Lancement suivant réussi : le message disparaît
+    // Next run succeeds: the message disappears
     fetchMock.mockResolvedValue({ ok: true, json: async () => ({}) })
     await start(w)
     useState('isExecuting').value = false
@@ -92,7 +92,7 @@ describe('Fenêtre principale', () => {
     expect(w.find('.start-alert').exists()).toBe(false)
   })
 
-  it('réponse d\'erreur sans JSON : code HTTP affiché', async () => {
+  it('error response without JSON: HTTP code shown', async () => {
     fetchMock.mockResolvedValue({ ok: false, status: 500, json: async () => { throw new SyntaxError('not json') } })
     const w = await mountApp()
     await start(w)
@@ -100,7 +100,7 @@ describe('Fenêtre principale', () => {
     expect(w.find('.start-alert').text()).toContain('HTTP 500')
   })
 
-  it('serveur injoignable : retour aux réglages, avec un message', async () => {
+  it('server unreachable: back to the settings, with a message', async () => {
     fetchMock.mockRejectedValue(new TypeError('Failed to fetch'))
     const w = await mountApp()
     await start(w)
@@ -108,7 +108,7 @@ describe('Fenêtre principale', () => {
     expect(w.find('.start-alert').text()).toContain('FragHub server unreachable')
   })
 
-  it('saisie invalide dans un onglet : START bloqué, champ nommé, rien envoyé', async () => {
+  it('invalid input in a tab: START blocked, field named, nothing sent', async () => {
     const w = await mountApp()
     useState('invalidFields').value = { keep_mz_in_range_to_mz: true }
     await flushPromises()
@@ -119,17 +119,17 @@ describe('Fenêtre principale', () => {
     await new Promise((r) => setTimeout(r, 600))
     expect(fetchMock).not.toHaveBeenCalled()
     expect(useState('isExecuting').value).toBe(false)
-    // Corrigé : START de nouveau possible
+    // Corrected: START possible again
     useState('invalidFields').value = {}
     await flushPromises()
     expect(button.attributes('disabled')).toBeUndefined()
     expect(w.find('.start-alert').exists()).toBe(false)
   })
 
-  it('mode sombre : activé puis désactivé', async () => {
+  it('dark mode: enabled then disabled', async () => {
     const w = await mountApp()
     await flushPromises()
-    expect(darkReader.disable).toHaveBeenCalled()      // mode clair au démarrage
+    expect(darkReader.disable).toHaveBeenCalled()      // light mode at startup
     darkReader.enable.mockClear()
     darkReader.disable.mockClear()
     await w.find('.tabs-bandeau-wrapper input[type="checkbox"]').setValue(true)

@@ -1,28 +1,28 @@
 use std::collections::HashMap;
 
-/// Structure de données centrale représentant un spectre de masse.
+/// Central data structure representing a mass spectrum.
 ///
-/// Pour un développeur Python : C'est l'équivalent d'une `dataclass` ou d'un dictionnaire typé.
-/// L'attribut `#[derive(...)]` demande au compilateur Rust de générer 
-/// automatiquement pour nous le code pour copier (`.clone()`), afficher (`print!()` / `Debug`), 
-/// et créer un spectre vide (`Spectrum::default()`). C'est extrêmement pratique !
+/// For a Python developer: it is the equivalent of a `dataclass` or a typed dictionary.
+/// The `#[derive(...)]` attribute asks the Rust compiler to generate 
+/// automatically the code to copy (`.clone()`), display (`print!()` / `Debug`), 
+/// and create an empty spectrum (`Spectrum::default()`). Extremely handy!
 #[derive(Clone, Debug, Default)]
 pub struct Spectrum {
     pub metadata: HashMap<String, String>,
-    pub peaks: Vec<(f64, f64)>, // Toujours des tuples pour éviter la fragmentation RAM
+    pub peaks: Vec<(f64, f64)>, // Always tuples to avoid RAM fragmentation
 }
 
-/// Texte des pics tel qu'il était gardé dans `metadata["PEAKS_LIST"]` après le nettoyage
-/// (`"{:.8} {:.8}"` par pic, séparés par des sauts de ligne). Il n'est plus gardé en mémoire (les pics étaient
-/// stockés deux fois) : il est fabriqué seulement là où il est écrit (fichiers DELETED_SPECTRUMS des étapes qui
-/// suivent le nettoyage) ou compté (choix du doublon gardé).
-/// Nombre de décimales des valeurs CALCULÉES par FragHub (m/z recalculé, masses, temps de rétention converti,
-/// intensités ramenées à 1), comme l'entropie. Une valeur lue dans un fichier n'est jamais arrondie.
+/// Peak text as it used to be kept in `metadata["PEAKS_LIST"]` after cleaning
+/// (`"{:.8} {:.8}"` per peak, separated by line breaks). It is no longer kept in memory (the peaks were
+/// stored twice): it is built only where it is written (DELETED_SPECTRUMS files of the steps that
+/// follow cleaning) or counted (choice of the duplicate kept).
+/// Number of decimals of the values COMPUTED by FragHub (recomputed m/z, masses, converted retention time,
+/// intensities scaled to 1), like the entropy. A value read from a file is never rounded.
 pub const COMPUTED_DECIMALS: f64 = 1e8;
 
-/// Valeur calculée arrondie à 8 décimales. Avant, le résultat d'une division ou d'une somme était écrit avec tous
-/// ses chiffres (« 0.16666666666666666 », « 195.08765155999998 », « 893.6960000000009 »).
-/// Une valeur trop grande pour être arrondie ainsi, ou non finie, est rendue telle quelle.
+/// Computed value rounded to 8 decimals. Previously, the result of a division or a sum was written with all
+/// its digits ("0.16666666666666666", "195.08765155999998", "893.6960000000009").
+/// A value too large to be rounded this way, or non-finite, is returned as is.
 pub fn round_computed(x: f64) -> f64 {
     if !x.is_finite() || x.abs() >= 1e7 {
         return x;
@@ -30,7 +30,7 @@ pub fn round_computed(x: f64) -> f64 {
     (x * COMPUTED_DECIMALS).round() / COMPUTED_DECIMALS
 }
 
-/// Texte d'une valeur calculée : 8 décimales au plus, sans zéros inutiles (« 195.08765156 », « 1.5 », « 2 »).
+/// Text of a computed value: at most 8 decimals, without useless zeros ("195.08765156", "1.5", "2").
 pub fn computed_text(x: f64) -> String {
     round_computed(x).to_string()
 }
@@ -44,7 +44,7 @@ pub fn peaks_text(peaks: &[(f64, f64)]) -> String {
     text
 }
 
-/// Texte de `PEAKS_LIST` d'un spectre : celui des métadonnées s'il y est (formules du de novo), sinon celui des pics.
+/// `PEAKS_LIST` text of a spectrum: the one in the metadata if present (de novo formulas), otherwise the one from the peaks.
 pub fn peaks_list_text(spec: &Spectrum) -> String {
     match spec.metadata.get("PEAKS_LIST") {
         Some(text) => text.clone(),
@@ -57,30 +57,30 @@ mod tests {
     use super::*;
 
     #[test]
-    fn texte_des_pics_huit_decimales() {
+    fn peaks_text_eight_decimals() {
         assert_eq!(peaks_text(&[(100.5, 1.0), (200.123456789, 0.5)]), "100.50000000 1.00000000\n200.12345679 0.50000000");
         assert_eq!(peaks_text(&[]), "");
     }
 
     #[test]
-    fn valeurs_calculees_huit_decimales_au_plus() {
+    fn computed_values_at_most_eight_decimals() {
         assert_eq!(computed_text(1.0 / 6.0), "0.16666667");
-        assert_eq!(computed_text(194.08037556 + 1.007276), "195.08765156");      // était 195.08765155999998
+        assert_eq!(computed_text(194.08037556 + 1.007276), "195.08765156");      // was 195.08765155999998
         assert_eq!(computed_text(893.6960000000009), "893.696");
         assert_eq!(computed_text(70.99 / 60.0), "1.18316667");
-        // Valeurs déjà courtes : inchangées, sans zéros ajoutés
+        // Already short values: unchanged, no zeros added
         assert_eq!(computed_text(0.2), "0.2");
         assert_eq!(computed_text(1.5), "1.5");
         assert_eq!(computed_text(2.0), "2");
         assert_eq!(computed_text(-1.007276), "-1.007276");
         assert_eq!(computed_text(1234.56789012), "1234.56789012");
-        // Non finie ou très grande : rendue telle quelle
+        // Non-finite or very large: returned as is
         assert!(round_computed(f64::NAN).is_nan());
         assert_eq!(round_computed(1.23456789012e9), 1.23456789012e9);
     }
 
     #[test]
-    fn texte_des_metadonnees_prioritaire() {
+    fn metadata_text_takes_priority() {
         let mut s = Spectrum { peaks: vec![(100.0, 1.0)], ..Default::default() };
         assert_eq!(peaks_list_text(&s), "100.00000000 1.00000000");
         s.metadata.insert("PEAKS_LIST".into(), "100 1 C5H5N5+/0.1".into());

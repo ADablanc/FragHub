@@ -1,5 +1,5 @@
 // src/writers/json_writer.rs
-//! Écriture des fichiers JSON (un tableau de spectres par fichier).
+//! Writing of the JSON files (one array of spectra per file).
 use pyo3::prelude::*;
 use crate::spectrum::Spectrum;
 use std::borrow::Borrow;
@@ -17,23 +17,23 @@ use super::{WRITE_CHUNK, WRITE_CHUNKS_PER_ROUND};
 static RE_3: Lazy<Regex> = Lazy::new(|| Regex::new(r#"\[\n\s*(-?[\d\.eE\+\-]+),\n\s*(-?[\d\.eE\+\-]+),\n\s*"(.*?)"\n\s*\]"#).unwrap());
 static RE_2: Lazy<Regex> = Lazy::new(|| Regex::new(r#"\[\n\s*(-?[\d\.eE\+\-]+),\n\s*(-?[\d\.eE\+\-]+)\n\s*\]"#).unwrap());
 
-/// Regroupe les fonctions d'écriture hautement optimisées pour générer les fichiers JSON.
+/// Groups the highly optimized writing functions that generate the JSON files.
 ///
 /// # Arguments
-/// * `py` (Python) : Token d'accès au GIL.
-/// * `update` (bool) : Indicateur pour savoir s'il faut écraser ou ajouter (append) au fichier existant.
-/// * `libs` (&Libraries) : les 12 bibliothèques ; écrites en 8 fichiers, la DI avec le LC (Libraries::output_tables).
-/// * `output_directory` (&str) : Dossier cible.
-/// * `progress_callback`, `total_items_callback`, `prefix_callback`, `item_type_callback` : Callbacks UI.
+/// * `py` (Python): GIL access token.
+/// * `update` (bool): flag telling whether to overwrite or append to the existing file.
+/// * `libs` (&Libraries): the 12 libraries; written into 8 files, DI with LC (Libraries::output_tables).
+/// * `output_directory` (&str): target folder.
+/// * `progress_callback`, `total_items_callback`, `prefix_callback`, `item_type_callback`: UI callbacks.
 ///
 /// # Returns
-/// * `PyResult<()>` : Succès ou erreur IO.
+/// * `PyResult<()>`: success or IO error.
 #[allow(clippy::too_many_arguments)]
 pub fn writting_json_processing(
     py: Python, update: bool, libs: &crate::splitter::Libraries, ordered_columns: Vec<String>, output_directory: &str, progress_callback: Option<PyObject>, total_items_callback: Option<PyObject>, prefix_callback: Option<PyObject>, item_type_callback: Option<PyObject>,
 ) -> PyResult<()> {
 
-    // Injection directe (DI) écrite avec le LC : pas de fichier DI (le rapport garde LC et DI séparés)
+    // Direct injection (DI) written with LC: no DI file (the report keeps LC and DI separate)
     let out = libs.output_tables();
     let tasks: Vec<(&[&Spectrum], &str, &str)> = vec![
         (&out.pos_lc, "POS_LC.json", "POS"),
@@ -54,7 +54,7 @@ pub fn writting_json_processing(
     if let Some(cb) = &total_items_callback { cb.call1(py, (total_items, 0))?; }
 
     let global_processed = Arc::new(AtomicUsize::new(0));
-    // Octets écrits sur le disque, envoyés avec le nombre de spectres : affichés en MB / GB et MB/s / GB/s
+    // Bytes written to disk, sent with the number of spectra: shown in MB / GB and MB/s / GB/s
     let global_bytes = Arc::new(AtomicU64::new(0));
     let progress_cb = progress_callback.clone();
     let prefix_cb = prefix_callback.clone();
@@ -90,8 +90,8 @@ pub fn writting_json_processing(
     Ok(())
 }
 
-/// Champs d'un spectre tels qu'ils sont écrits dans le JSON FragHub (mêmes noms, mêmes types).
-/// Servent aussi à la sortie mzSpecLib (writers/mzspeclib_sender.rs).
+/// Fields of a spectrum as they are written in the FragHub JSON (same names, same types).
+/// Also used by the mzSpecLib output (writers/mzspeclib_sender.rs).
 pub(crate) fn json_map(spec: &Spectrum, columns: &[String]) -> serde_json::Map<String, serde_json::Value> {
     let mut map = serde_json::Map::new();
 
@@ -116,7 +116,7 @@ pub(crate) fn json_map(spec: &Spectrum, columns: &[String]) -> serde_json::Map<S
 
     let mut peaks_array = Vec::new();
 
-    // --- NOUVEAU : Récupération intelligente et parsing pour le format JSON ---
+    // --- NEW: smart retrieval and parsing for the JSON format ---
     if let Some(val) = spec.metadata.get("PEAKS_LIST") {
         if !val.trim().is_empty() && val != "NOT FOUND" {
             let sep = if val.contains(';') { ';' } else { '\n' };
@@ -140,7 +140,7 @@ pub(crate) fn json_map(spec: &Spectrum, columns: &[String]) -> serde_json::Map<S
         }
     }
 
-    // Si aucune donnée de métadonnée valide, on utilise le tableau brute classique
+    // If there is no valid metadata, use the classic raw array
     if peaks_array.is_empty() {
         for &(mz, intensity) in &spec.peaks {
             peaks_array.push(serde_json::json!([mz, intensity]));
@@ -151,19 +151,19 @@ pub(crate) fn json_map(spec: &Spectrum, columns: &[String]) -> serde_json::Map<S
     map
 }
 
-/// Texte JSON d'un spectre (code inchangé, sorti de writting_json_processing).
+/// JSON text of a spectrum (unchanged code, taken out of writting_json_processing).
 fn json_item(spec: &Spectrum, columns: &[String]) -> String {
     let map = json_map(spec, columns);
     let item_str_pretty = serde_json::to_string_pretty(&map).unwrap();
-    // RE_3 compressera parfaitement tes JSON à 3 arguments !
+    // RE_3 will perfectly compact your 3-argument JSON!
     let compacted_1 = RE_3.replace_all(&item_str_pretty, "[$1, $2, \"$3\"]").to_string();
     let compacted_2 = RE_2.replace_all(&compacted_1, "[$1, $2]").to_string();
     format!("  {}", compacted_2.replace('\n', "\n  "))
 }
 
-/// Écrit (ou complète en mode mise à jour) un fichier JSON : tableau de spectres.
-/// `progress(n, octets)` après n spectres écrits (et les octets des spectres) ; `before_close()` juste avant
-/// d'écrire le « ] » final.
+/// Writes (or extends in update mode) a JSON file: array of spectra.
+/// `progress(n, bytes)` after n spectra written (and the bytes of the spectra); `before_close()` right before
+/// writing the final « ] ».
 pub(crate) fn write_json_file<S: Borrow<Spectrum> + Sync>(
     data_list: &[S],
     ordered_columns: &[String],
@@ -173,7 +173,7 @@ pub(crate) fn write_json_file<S: Borrow<Spectrum> + Sync>(
     before_close: &dyn Fn(),
 ) -> Result<(), String> {
     let is_append_mode = update && file_path.exists() && fs::metadata(file_path).map(|m| m.len()).unwrap_or(0) > 2;
-    // Noté avant écriture (fin du fichier comprise, réécrite pour ajouter) : remis comme avant si le run s'arrête
+    // Recorded before writing (end of the file included, rewritten to append): restored as before if the run stops
     crate::output_guard::prepare(file_path, is_append_mode).map_err(|e| e.to_string())?;
 
     let file_res = if is_append_mode {
@@ -206,12 +206,12 @@ pub(crate) fn write_json_file<S: Borrow<Spectrum> + Sync>(
     let round_size = WRITE_CHUNK * WRITE_CHUNKS_PER_ROUND;
 
     for (r, round) in data_list.chunks(round_size).enumerate() {
-        crate::stop::check_str()?; // arrêt demandé (stop.rs)
+        crate::stop::check_str()?; // stop requested (stop.rs)
         let base = r * round_size;
         let buffers: Vec<Vec<u8>> = round.par_chunks(WRITE_CHUNK).enumerate().map(|(c, chunk)| {
             let mut out = Vec::with_capacity(chunk.len() * 2048);
             for (k, spec) in chunk.iter().enumerate() {
-                let i = base + c * WRITE_CHUNK + k; // position du spectre dans le fichier
+                let i = base + c * WRITE_CHUNK + k; // position of the spectrum in the file
                 out.extend_from_slice(json_item(spec.borrow(), ordered_columns).as_bytes());
                 if i < len - 1 { out.extend_from_slice(b",\n"); } else { out.extend_from_slice(b"\n"); }
             }
@@ -234,10 +234,10 @@ pub(crate) fn write_json_file<S: Borrow<Spectrum> + Sync>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use super::super::test_data::{jeu, dossier};
+    use super::super::test_data::{dataset, test_dir};
 
-    // Ancienne écriture JSON (copie du code d'avant, sans les callbacks).
-    fn ancien_json(data_list: &[Spectrum], ordered_columns: &[String], file_path: &Path, update: bool) {
+    // Old JSON writing (copy of the former code, without the callbacks).
+    fn old_json(data_list: &[Spectrum], ordered_columns: &[String], file_path: &Path, update: bool) {
         let is_append_mode = update && file_path.exists() && fs::metadata(file_path).map(|m| m.len()).unwrap_or(0) > 2;
         let mut file = if is_append_mode {
             let mut f = OpenOptions::new().read(true).write(true).open(file_path).unwrap();
@@ -264,17 +264,17 @@ mod tests {
     }
 
     #[test]
-    fn json_identique_a_l_ancienne_ecriture() {
-        let d = dossier("json");
+    fn json_identical_to_old_writing() {
+        let d = test_dir("json");
         for &n in &[1usize, 2, 1999, 2000, 2001, 2000 * 64 + 3, 140_001] {
-            let (cols, specs) = jeu(n, 7 + n as u64);
+            let (cols, specs) = dataset(n, 7 + n as u64);
             let (a, b) = (d.join(format!("a{n}.json")), d.join(format!("b{n}.json")));
-            ancien_json(&specs, &cols, &a, false);
+            old_json(&specs, &cols, &a, false);
             write_json_file(&specs, &cols, &b, false, &|_, _| {}, &|| {}).unwrap();
-            // mode mise à jour : ajout au tableau existant
-            ancien_json(&specs[..(n / 2).max(1)], &cols, &a, true);
+            // update mode: append to the existing array
+            old_json(&specs[..(n / 2).max(1)], &cols, &a, true);
             write_json_file(&specs[..(n / 2).max(1)], &cols, &b, true, &|_, _| {}, &|| {}).unwrap();
-            assert!(fs::read(&a).unwrap() == fs::read(&b).unwrap(), "JSON différent pour n = {n}");
+            assert!(fs::read(&a).unwrap() == fs::read(&b).unwrap(), "JSON differs for n = {n}");
         }
         let _ = fs::remove_dir_all(&d);
     }

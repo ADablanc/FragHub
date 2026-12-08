@@ -4,40 +4,40 @@ use once_cell::sync::Lazy;
 
 static IE_EI_PATTERN: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)\b(IE|EI)\b").unwrap());
 
-/// Masse exacte de la molécule (InChI de préférence, sinon SMILES), calculée par RDKit C++ (src/rdkit_native).
+/// Exact mass of the molecule (InChI preferred, otherwise SMILES), computed by RDKit C++ (src/rdkit_native).
 ///
 /// # Arguments
-/// * `inchi` (&str) : Chaîne de caractères InChI.
-/// * `smiles` (&str) : Chaîne de caractères SMILES.
+/// * `inchi` (&str): InChI string.
+/// * `smiles` (&str): SMILES string.
 ///
 /// # Returns
-/// * `Option<f64>` : Masse exacte calculée par RDKit, ou `None` si échec.
+/// * `Option<f64>`: Exact mass computed by RDKit, or `None` on failure.
 fn get_exact_mass_from_rdkit(inchi: &str, smiles: &str) -> Option<f64> {
-    // Sans verrou Python, donc en parallèle sur tous les cœurs.
+    // No Python lock, so it runs in parallel on all cores.
     crate::rdkit_native::exact_mass(inchi, smiles)
 }
 
-/// Recalcule la valeur PRECURSORMZ si elle est manquante en utilisant la masse de RDKit et le delta de l'adduct.
+/// Recalculates PRECURSORMZ when it is missing, using the RDKit mass and the adduct delta.
 ///
 /// # Arguments
-/// * `metadata_dict` (HashMap<String, String>) : Le dictionnaire des métadonnées du spectre.
-/// * `context` (&super::NormalizerContext) : Contexte global pour récupérer le delta de masse de l'adduct.
+/// * `metadata_dict` (HashMap<String, String>): The spectrum metadata dictionary.
+/// * `context` (&super::NormalizerContext): Global context used to get the adduct mass delta.
 ///
 /// # Returns
-/// * `HashMap<String, String>` : Le dictionnaire avec le `PRECURSORMZ` recalculé si nécessaire.
+/// * `HashMap<String, String>`: The dictionary with `PRECURSORMZ` recalculated if needed.
 pub fn missing_precursormz_re_calculation(
     mut metadata_dict: HashMap<String, String>,
     context: &super::NormalizerContext
 ) -> HashMap<String, String> {
 
-    // 1. Vérifier si on a besoin de recalculer
+    // 1. Check whether a recalculation is needed
     let pmz_str = metadata_dict.get("PRECURSORMZ").cloned().unwrap_or_default();
     let mut needs_recalc = false;
 
     if pmz_str.is_empty() {
         needs_recalc = true;
     } else if let Some(caps) = crate::globals_vars::FLOAT_CHECK_PATTERN.captures(&pmz_str) {
-        // En Rust, pas besoin de `try/except ValueError` lourd, on utilise `parse::<f64>()` qui renvoie un `Result`.
+        // In Rust, no need for a heavy `try/except ValueError`: `parse::<f64>()` returns a `Result`.
         let matched_str = caps.get(1).unwrap().as_str().replace(',', ".");
         if let Ok(val) = matched_str.parse::<f64>() {
             if val <= 0.0 { needs_recalc = true; }
@@ -47,10 +47,10 @@ pub fn missing_precursormz_re_calculation(
     }
 
     if !needs_recalc {
-        return metadata_dict; // Pas besoin de calcul, on renvoie directement
+        return metadata_dict; // No calculation needed, return directly
     }
 
-    // 2. Extraire les infos pour la différence de masse
+    // 2. Extract the information for the mass difference
     let adduct = metadata_dict.get("PRECURSORTYPE").cloned().unwrap_or_default();
     let inst_type = metadata_dict.get("INSTRUMENTTYPE").cloned().unwrap_or_default();
 
@@ -58,20 +58,20 @@ pub fn missing_precursormz_re_calculation(
         return metadata_dict;
     }
 
-    // Chaînage `.or_else()` : cherche dans le dico Positif, et si absent, cherche dans le dico Négatif.
+    // `.or_else()` chaining: look in the Positive dict, and if absent, look in the Negative dict.
     let mass_diff = context.adduct_massdiff_pos.get(&adduct)
         .or_else(|| context.adduct_massdiff_neg.get(&adduct))
         .copied();
 
-    // 3. Calculer avec RDKit (via PyO3) si une différence de masse est trouvée
+    // 3. Compute with RDKit (via PyO3) if a mass difference is found
     if let Some(diff) = mass_diff {
         let inchi = metadata_dict.get("INCHI").cloned().unwrap_or_default();
         let smiles = metadata_dict.get("SMILES").cloned().unwrap_or_default();
 
         if let Some(em) = get_exact_mass_from_rdkit(&inchi, &smiles) {
-            // m/z = (n·M + Δ) / z : gère les multimères ([2M+H]+) et les ions multichargés ([M+2H]2+).
+            // m/z = (n·M + Δ) / z: handles multimers ([2M+H]+) and multiply charged ions ([M+2H]2+).
             let new_pmz = crate::adduct_mass_calculator::precursor_mz_from_exact_mass(em, diff, &adduct);
-            // 8 décimales au plus : « 195.08765156 » et non « 195.08765155999998 »
+            // At most 8 decimals: "195.08765156" rather than "195.08765155999998"
             metadata_dict.insert("PRECURSORMZ".to_string(), crate::spectrum::computed_text(new_pmz));
         }
     }
@@ -87,7 +87,7 @@ mod tests {
     const CAFFEINE_INCHI: &str = "InChI=1S/C8H10N4O2/c1-10-4-9-6-5(10)7(13)12(3)8(14)11(6)2/h4H,1-3H3";
     const CAFFEINE_MASS: f64 = 194.0803756;
 
-    /// Différences de masse de datas/adduct_to_convert.csv
+    /// Mass differences from datas/adduct_to_convert.csv
     fn context() -> super::super::NormalizerContext {
         let pos = [("[M+H]+", 1.007276), ("[M+2H]2+", 2.014552), ("[2M+H]+", 1.007276), ("[M+Na]+", 22.989221)];
         super::super::NormalizerContext {
@@ -108,44 +108,44 @@ mod tests {
     }
 
     #[test]
-    fn mz_absent_ou_invalide_recalcule() {
-        // m/z = (n·M + différence de masse de l'adduit) / charge
+    fn missing_or_invalid_mz_recalculated() {
+        // m/z = (n·M + adduct mass difference) / charge
         for missing in ["", "0", "-5", "abc", "0,0"] {
             let v = recalculated(&[("PRECURSORMZ", missing), ("PRECURSORTYPE", "[M+H]+"), ("SMILES", CAFFEINE_SMILES)]);
             assert!(close(&v, CAFFEINE_MASS + 1.007276), "{missing:?} -> {v}");
         }
-        // Écrit avec 8 décimales au plus (était 195.08765155999998)
+        // Written with at most 8 decimals (was 195.08765155999998)
         assert_eq!(recalculated(&[("PRECURSORTYPE", "[M+H]+"), ("SMILES", CAFFEINE_SMILES)]), "195.08765156");
         assert!(close(&recalculated(&[("PRECURSORTYPE", "[M-H]-"), ("SMILES", CAFFEINE_SMILES)]), CAFFEINE_MASS - 1.007276));
         assert!(close(&recalculated(&[("PRECURSORTYPE", "[M+Na]+"), ("SMILES", CAFFEINE_SMILES)]), CAFFEINE_MASS + 22.989221));
-        // Ion deux fois chargé, dimère
+        // Doubly charged ion, dimer
         assert!(close(&recalculated(&[("PRECURSORTYPE", "[M+2H]2+"), ("SMILES", CAFFEINE_SMILES)]), (CAFFEINE_MASS + 2.014552) / 2.0));
         assert!(close(&recalculated(&[("PRECURSORTYPE", "[2M+H]+"), ("SMILES", CAFFEINE_SMILES)]), 2.0 * CAFFEINE_MASS + 1.007276));
     }
 
     #[test]
-    fn inchi_preferee_au_smiles() {
-        // InChI de la caféine, SMILES d'une autre molécule (éthanol) : la masse est celle de l'InChI
+    fn inchi_preferred_over_smiles() {
+        // Caffeine InChI, SMILES of another molecule (ethanol): the mass is that of the InChI
         let v = recalculated(&[("PRECURSORTYPE", "[M+H]+"), ("INCHI", CAFFEINE_INCHI), ("SMILES", "CCO")]);
         assert!(close(&v, CAFFEINE_MASS + 1.007276), "{v}");
     }
 
     #[test]
-    fn mz_valide_jamais_modifie() {
-        // Même faux pour cette molécule : la valeur du fichier n'est pas remplacée ici (voir mz_correction.rs)
+    fn valid_mz_never_modified() {
+        // Even if wrong for this molecule: the file value is not replaced here (see mz_correction.rs)
         for given in ["195.0877", "195,0877", "500.1234", "1e2"] {
             assert_eq!(recalculated(&[("PRECURSORMZ", given), ("PRECURSORTYPE", "[M+H]+"), ("SMILES", CAFFEINE_SMILES)]), given);
         }
     }
 
     #[test]
-    fn rien_pour_calculer_champ_laisse_tel_quel() {
-        // Adduit inconnu ou absent, structure absente ou illisible : pas de valeur inventée
+    fn nothing_to_compute_field_left_as_is() {
+        // Unknown or missing adduct, missing or unreadable structure: no invented value
         assert_eq!(recalculated(&[("PRECURSORMZ", ""), ("PRECURSORTYPE", "[M+Foo]+"), ("SMILES", CAFFEINE_SMILES)]), "");
         assert_eq!(recalculated(&[("PRECURSORMZ", ""), ("PRECURSORTYPE", ""), ("SMILES", CAFFEINE_SMILES)]), "");
         assert_eq!(recalculated(&[("PRECURSORMZ", ""), ("PRECURSORTYPE", "[M+H]+")]), "");
         assert_eq!(recalculated(&[("PRECURSORMZ", "abc"), ("PRECURSORTYPE", "[M+H]+"), ("SMILES", "C1CC(")]), "abc");
-        // Ionisation électronique sans adduit (GC) : pas de précurseur à calculer
+        // Electron ionization without adduct (GC): no precursor to compute
         assert_eq!(recalculated(&[("PRECURSORMZ", ""), ("PRECURSORTYPE", ""), ("INSTRUMENTTYPE", "GC-EI-TOF"), ("SMILES", CAFFEINE_SMILES)]), "");
     }
 }

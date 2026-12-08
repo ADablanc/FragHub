@@ -1,25 +1,25 @@
 # -*- coding: utf-8 -*-
 """
-Ajoute à la base interne les molécules des spectres qui n'y sont pas encore.
+Adds to the internal database the molecules of the spectra that are not in it yet.
 
-Lit les sorties CSV d'un run complet de FragHub (spectres GARDÉS, expérimentaux et in silico), garde les molécules
-dont l'InChIKey est absente de la base, et écrit pour elles un NOUVEAU fichier de la base (part_XXXX.parquet) :
-  - INCHIKEY, INCHI, SMILES, FORMULA, EXACTMASS, AVERAGEMASS : ceux que FragHub vient de calculer (même traitement
-    RDKit que la base re-normalisée) ; si une clé a plusieurs écritures dans le run, la plus fréquente ;
-  - NAME : le nom le plus fréquent parmi les spectres de la molécule (à égalité, le premier rencontré) ;
-  - NPCLASS_* : classes de COCONUT si l'InChIKey complète y est, sinon modèle NP-Classifier (voir npclassifier_db.py,
-    RDKit 2020.03.6 obligatoire) ; SMILES illisible -> « NOT FOUND » ;
-  - CLASSYFIRE_* : pas de modèle local. Reprises d'une molécule de la base qui ne diffère que par la stéréochimie
-    (même premier bloc d'InChIKey = même enchaînement d'atomes, même état de protonation), et seulement si toutes
-    les voisines classées de la base donnent les mêmes classes ; sinon vides.
-Les fichiers existants de la base ne sont pas modifiés. Rien n'est écrit dans datas/ : le fichier est écrit dans le
-dossier de sortie, à copier ensuite.
+Reads the CSV outputs of a full FragHub run (KEPT spectra, experimental and in silico), keeps the molecules
+whose InChIKey is missing from the database, and writes for them a NEW database file (part_XXXX.parquet):
+  - INCHIKEY, INCHI, SMILES, FORMULA, EXACTMASS, AVERAGEMASS: those FragHub has just computed (same RDKit
+    processing as the re-normalized database); if a key has several spellings in the run, the most frequent one;
+  - NAME: the most frequent name among the spectra of the molecule (on a tie, the first one met);
+  - NPCLASS_*: COCONUT classes if the full InChIKey is there, otherwise the NP-Classifier model (see npclassifier_db.py,
+    RDKit 2020.03.6 required); unreadable SMILES -> "NOT FOUND";
+  - CLASSYFIRE_*: no local model. Taken over from a database molecule that only differs by stereochemistry
+    (same first InChIKey block = same atom connectivity, same protonation state), and only if all
+    the classified neighbours in the database give the same classes; otherwise empty.
+The existing database files are not modified. Nothing is written in datas/: the file is written in the
+output folder, to be copied afterwards.
 
-Usage (depuis la racine du projet) :
+Usage (from the project root):
   %USERPROFILE%\\rdkit_npc\\python.exe scripts\\build_dataset\\add_new_molecules.py --run C:\\...\\OUT_PC_FULL_3 --coconut C:\\...\\coconut_csv-11-2026.csv
-Options : --input BASE (défaut datas/internal_databases.parquet), --output DOSSIER (défaut scratch/new_molecules),
-          --dry-run (compte et liste les molécules nouvelles, sans classes ni parquet)
-Sorties : <sortie>/part_XXXX.parquet, _nouvelles_molecules.tsv (une ligne par molécule), _journal.txt
+Options: --input BASE (default datas/internal_databases.parquet), --output FOLDER (default scratch/new_molecules),
+         --dry-run (counts and lists the new molecules, without classes or parquet)
+Outputs: <output>/part_XXXX.parquet, _nouvelles_molecules.tsv (one line per molecule), _journal.txt
 """
 import argparse
 import csv
@@ -30,7 +30,7 @@ import time
 from collections import Counter
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import npclassifier_db as npc   # règle aussi le chemin des DLL sous Windows
+import npclassifier_db as npc   # also sets the DLL path on Windows
 
 import numpy as np
 import pyarrow as pa
@@ -44,12 +44,12 @@ CLASSYFIRE = ("CLASSYFIRE_SUPERCLASS", "CLASSYFIRE_CLASS", "CLASSYFIRE_SUBCLASS"
 
 def classyfire_from_neighbours(base_dir, names, keys):
     """
-    Classes ClassyFire reprises des voisines de la base : même premier bloc (14 lettres) et même protonation
-    (dernière lettre), stéréochimie différente. Renvoie clé nouvelle -> (classes, clé de la base utilisée), et le
-    nombre de molécules dont les voisines se contredisent (laissées vides).
+    ClassyFire classes taken over from the neighbours in the database: same first block (14 letters) and same protonation
+    (last letter), different stereochemistry. Returns new key -> (classes, database key used), and the
+    number of molecules whose neighbours contradict each other (left empty).
     """
     wanted = {k[:14] for k in keys}
-    found = {}   # (premier bloc, protonation) -> {classes: première clé de la base qui les porte}
+    found = {}   # (first block, protonation) -> {classes: first database key that has them}
     for f in names:
         t = pq.read_table(os.path.join(base_dir, f), columns=["INCHIKEY"] + list(CLASSYFIRE))
         cols = [t.column(i).to_pylist() for i in range(4)]
@@ -71,7 +71,7 @@ def classyfire_from_neighbours(base_dir, names, keys):
 
 
 def most_common_first(counter):
-    """Valeur la plus fréquente ; à égalité, la première rencontrée (Counter garde l'ordre d'insertion)."""
+    """Most frequent value; on a tie, the first one met (Counter keeps insertion order)."""
     best, best_n = None, 0
     for value, n in counter.items():
         if n > best_n:
@@ -80,12 +80,12 @@ def most_common_first(counter):
 
 
 def read_run(run_dir, base_keys):
-    """Molécules des spectres gardés absentes de la base : clé -> compteurs. Renvoie aussi des comptes."""
+    """Molecules of the kept spectra missing from the database: key -> counters. Also returns counts."""
     csv.field_size_limit(2 ** 31 - 1)
     new, stats = {}, Counter()
     files = sorted(glob.glob(os.path.join(run_dir, "CSV", "*", "*.csv")))
     if not files:
-        sys.exit("Aucun fichier CSV dans %s" % os.path.join(run_dir, "CSV"))
+        sys.exit("No CSV file in %s" % os.path.join(run_dir, "CSV"))
     for path in files:
         label = os.path.basename(path)[:-4]
         with open(path, newline="", encoding="utf-8") as h:
@@ -96,7 +96,7 @@ def read_run(run_dir, base_keys):
             pos = {c: i for i, c in enumerate(head)}
             missing = [c for c in ("INCHIKEY", "NAME", "FILENAME") + FIELDS if c not in pos]
             if missing:
-                sys.exit("%s : colonnes absentes : %s" % (path, ", ".join(missing)))
+                sys.exit("%s: missing columns: %s" % (path, ", ".join(missing)))
             for row in r:
                 stats["spectres"] += 1
                 key = row[pos["INCHIKEY"]].strip()
@@ -122,7 +122,7 @@ def read_run(run_dir, base_keys):
                     v = row[pos[f]].strip()
                     if v not in EMPTY:
                         m[f][v] += 1
-        print("  %-28s lu (%d molécules nouvelles jusqu'ici)" % (label, len(new)), flush=True)
+        print("  %-28s read (%d new molecules so far)" % (label, len(new)), flush=True)
     return new, stats
 
 
@@ -134,7 +134,7 @@ def to_float(text):
 
 
 def column(values, field):
-    """Colonne du type de la base (dictionnaire, texte ou nombre)."""
+    """Column of the database type (dictionary, text or number)."""
     if pa.types.is_dictionary(field.type):
         return npc.dictionary_column(values, field)
     if pa.types.is_floating(field.type):
@@ -143,16 +143,16 @@ def column(values, field):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Ajoute à la base interne les molécules nouvelles d'un run.")
-    ap.add_argument("--run", required=True, help="dossier de sortie d'un run complet de FragHub")
-    ap.add_argument("--coconut", help="coconut_csv-11-2026.csv (obligatoire sauf --dry-run)")
+    ap = argparse.ArgumentParser(description="Adds the new molecules of a run to the internal database.")
+    ap.add_argument("--run", required=True, help="output folder of a full FragHub run")
+    ap.add_argument("--coconut", help="coconut_csv-11-2026.csv (required except with --dry-run)")
     ap.add_argument("--input", default=os.path.join(ROOT, "datas", "internal_databases.parquet"))
     ap.add_argument("--output", default=os.path.join(ROOT, "scratch", "new_molecules"))
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args()
     if not a.dry_run:
         if not a.coconut:
-            sys.exit("--coconut est obligatoire (sauf avec --dry-run).")
+            sys.exit("--coconut is required (except with --dry-run).")
         version = npc.check_rdkit()
     os.makedirs(a.output, exist_ok=True)
     journal = open(os.path.join(a.output, "_journal.txt"), "a", encoding="utf-8")
@@ -168,7 +168,7 @@ def main():
     base_keys = set()
     for f in names:
         base_keys.update(k for k in pq.read_table(os.path.join(a.input, f), columns=["INCHIKEY"]).column(0).to_pylist() if k)
-    log("Base %s : %d fichiers, %d InChIKey ; run %s%s" % (a.input, len(names), len(base_keys), a.run, " ; CONSTAT SEUL" if a.dry_run else ""))
+    log("Database %s: %d files, %d InChIKeys; run %s%s" % (a.input, len(names), len(base_keys), a.run, "; REPORT ONLY" if a.dry_run else ""))
 
     new, stats = read_run(a.run, base_keys)
     for k in ("spectres", "spectres sans InChIKey", "spectres dont la molécule est dans la base", "spectres dont la molécule est nouvelle"):
@@ -176,16 +176,16 @@ def main():
     keys = sorted(new)
     several = {f: sum(1 for k in keys if len(new[k][f]) > 1) for f in ("NAME",) + FIELDS}
     no_structure = sum(1 for k in keys if not new[k]["SMILES"])
-    log("Molécules nouvelles : %d (sans SMILES : %d) ; plusieurs écritures dans le run : %s"
+    log("New molecules: %d (without SMILES: %d); several spellings in the run: %s"
         % (len(keys), no_structure, ", ".join("%s %d" % kv for kv in several.items())))
     libs = Counter()
     for k in keys:
         libs.update(new[k]["libs"].keys())
-    log("Par bibliothèque (une molécule peut être dans plusieurs) : %s" % ", ".join("%s %d" % kv for kv in libs.most_common()))
+    log("Per library (a molecule can be in several): %s" % ", ".join("%s %d" % kv for kv in libs.most_common()))
     sources = Counter()
     for k in keys:
         sources.update(new[k]["files"].keys())
-    log("Par fichier d'entrée : %s" % ", ".join("%s %d" % kv for kv in sources.most_common(15)))
+    log("Per input file: %s" % ", ".join("%s %d" % kv for kv in sources.most_common(15)))
 
     rows = {c: [] for c in ("INCHIKEY", "NAME") + FIELDS}
     for k in keys:
@@ -195,7 +195,7 @@ def main():
             rows[f].append(most_common_first(new[k][f]))
 
     inherited, conflicts = classyfire_from_neighbours(a.input, names, keys)
-    log("ClassyFire repris d'une voisine de la base (stéréochimie seule différente) : %d molécules ; voisines en désaccord, laissées vides : %d"
+    log("ClassyFire taken over from a database neighbour (only stereochemistry differs): %d molecules; neighbours disagreeing, left empty: %d"
         % (len(inherited), conflicts))
 
     classes = [(None, None, None)] * len(keys)
@@ -209,7 +209,7 @@ def main():
                 classes[i], source[i] = coco[k], "COCONUT"
             else:
                 todo.append(i)
-        log("RDKit %s ; COCONUT : %d molécules ; modèle : %d" % (version, len(keys) - len(todo), len(todo)))
+        log("RDKit %s; COCONUT: %d molecules; model: %d" % (version, len(keys) - len(todo), len(todo)))
         unreadable = 0
         for b in range(0, len(todo), 2000):
             part = todo[b:b + 2000]
@@ -222,10 +222,10 @@ def main():
                 chunk = ok[c:c + npc.BATCH]
                 for (i, _), res in zip(chunk, clf.classify_batch(npc.dense_batch([fp for _, fp in chunk]))):
                     classes[i], source[i] = res, "modèle"
-            print("\r  %d/%d molécules classées par le modèle" % (min(b + 2000, len(todo)), len(todo)), end="", flush=True)
+            print("\r  %d/%d molecules classified by the model" % (min(b + 2000, len(todo)), len(todo)), end="", flush=True)
         print()
-        log("SMILES illisibles par RDKit 2020 (classes « NOT FOUND ») : %d" % unreadable)
-        log("Voies : %s" % ", ".join("%s %d" % kv for kv in Counter(c[0] for c in classes).most_common(10)))
+        log("SMILES unreadable by RDKit 2020 (classes \"NOT FOUND\"): %d" % unreadable)
+        log("Pathways: %s" % ", ".join("%s %d" % kv for kv in Counter(c[0] for c in classes).most_common(10)))
 
     listing = os.path.join(a.output, "_nouvelles_molecules.tsv")
     with open(listing, "w", newline="", encoding="utf-8") as h:
@@ -237,9 +237,9 @@ def main():
             w.writerow([k, m["n"], rows["NAME"][i], len(m["NAME"]) - 1 if m["NAME"] else 0, rows["FORMULA"][i] or "", rows["SMILES"][i] or "",
                         "|".join(sorted(m["libs"])), "|".join(sorted(m["files"])), source[i]] + [c or "" for c in classes[i]]
                        + ([inherited[k][1]] + [c or "" for c in inherited[k][0]] if k in inherited else ["", "", "", ""]))
-    log("Liste écrite : %s" % listing)
+    log("List written: %s" % listing)
     if a.dry_run:
-        log("Constat seul : aucun parquet écrit. (%.0f s)" % (time.time() - t0))
+        log("Report only: no parquet written. (%.0f s)" % (time.time() - t0))
         return
 
     schema = pq.read_schema(os.path.join(a.input, names[0]))
@@ -252,7 +252,7 @@ def main():
     for field in schema:
         values = data.get(field.name)
         if values is None:
-            values = [None] * len(keys)   # toute autre colonne : vide
+            values = [None] * len(keys)   # any other column: empty
         arrays.append(column(values, field))
     table = pa.Table.from_arrays(arrays, schema=pa.schema([pa.field(f.name, arr.type) for f, arr in zip(schema, arrays)], metadata=schema.metadata))
     dst = os.path.join(a.output, new_name)
@@ -260,9 +260,9 @@ def main():
     with open(dst + ".tmp", "rb") as handle:
         written = pq.ParquetFile(handle).metadata.num_rows
     if written != len(keys):
-        raise RuntimeError("%d lignes écrites au lieu de %d" % (written, len(keys)))
+        raise RuntimeError("%d rows written instead of %d" % (written, len(keys)))
     os.replace(dst + ".tmp", dst)
-    log("%s : %d molécules écrites (%.0f s). À copier dans la base après vérification." % (dst, written, time.time() - t0))
+    log("%s: %d molecules written (%.0f s). To be copied into the database after checking." % (dst, written, time.time() - t0))
     journal.close()
 
 

@@ -15,20 +15,20 @@ from pydantic import BaseModel, Field, ConfigDict
 import sys
 import os
 
-# Windows, mode développement : le moteur Rust utilise les DLL de RDKit C++ (installé avec mamba
-# dans ~/rdkit_cpp ou dans le dossier indiqué par RDKIT_PREFIX). Depuis Python 3.8, le PATH n'est plus
-# utilisé pour trouver les DLL d'un module compilé : il faut indiquer le dossier explicitement.
-# (Dans l'exécutable PyInstaller, les DLL sont copiées à côté du module : rien à faire.)
+# Windows, development mode: the Rust engine uses the RDKit C++ DLLs (installed with mamba
+# in ~/rdkit_cpp or in the folder given by RDKIT_PREFIX). Since Python 3.8, PATH is no longer
+# used to find the DLLs of a compiled module: the folder has to be given explicitly.
+# (In the PyInstaller executable, the DLLs are copied next to the module: nothing to do.)
 if sys.platform == 'win32' and not getattr(sys, 'frozen', False):
     _rdkit_bin = os.path.join(os.environ.get('RDKIT_PREFIX') or os.path.join(os.path.expanduser('~'), 'rdkit_cpp'), 'Library', 'bin')
     if os.path.isdir(_rdkit_bin):
         os.add_dll_directory(_rdkit_bin)
 
 import fraghub_rust
-import progress_format  # textes des barres de progression de la ligne de commande (MB/s, GB/s...)
-import database_name  # nom de la base deviné d'après le nom du fichier (ligne de commande)
-import perf_log  # PERF_LOG : journal de performances temporaire (voir perf_log.py)
-import internal_database  # base interne de molécules : téléchargée depuis Zenodo si elle n'est pas sur le disque
+import progress_format  # command-line progress bar texts (MB/s, GB/s...)
+import database_name  # database name guessed from the file name (command line)
+# import perf_log  # PERF_LOG: temporary performance log (see perf_log.py)
+import internal_database  # internal molecule database: downloaded from Zenodo if it is not on disk
 
 parameters_dict = {}
 
@@ -41,38 +41,38 @@ else:
 is_cli_mode = "--cli" in sys.argv
 is_quiet_mode = "--quiet" in sys.argv
 
-# Ligne de commande dont la sortie est redirigée (fichier, « | Tee-Object »...) : Python écrirait dans l'encodage
-# local de Windows (cp1252), qui n'a pas les caractères des barres de progression (▶, █) : le run s'arrêtait sur
-# une erreur « charmap ». La sortie redirigée est écrite en UTF-8 ; un caractère impossible est remplacé.
+# Command line whose output is redirected (file, "| Tee-Object"...): Python would write in the local Windows
+# encoding (cp1252), which lacks the progress bar characters (▶, █): the run stopped on a
+# "charmap" error. Redirected output is written in UTF-8; a character that cannot be encoded is replaced.
 if is_cli_mode:
     for _stream in (sys.stdout, sys.stderr):
         if _stream is not None and hasattr(_stream, "reconfigure") and not _stream.isatty():
             _stream.reconfigure(encoding="utf-8", errors="replace")
-# Sous Windows (et dans l'exécutable), chaque processus de la conversion mzSpecLib relit ce fichier
-# au démarrage : la bannière et la redirection du journal ne doivent se faire que dans le processus
-# principal (sinon la bannière est répétée et chaque processus vide fraghub_debug.txt).
+# On Windows (and in the executable), every process of the mzSpecLib conversion re-reads this file
+# at startup: the banner and the log redirection must only happen in the main process
+# (otherwise the banner is repeated and every process empties fraghub_debug.txt).
 is_main_process = multiprocessing.current_process().name == "MainProcess"
 
-# Redirection forcée de la sortie standard et d'erreur vers un fichier (UNIQUEMENT si packagé avec PyInstaller)
+# Forced redirection of standard output and error to a file (ONLY when packaged with PyInstaller)
 if getattr(sys, 'frozen', False) and not is_cli_mode and is_main_process:
     log_path = os.path.join(os.path.expanduser("~"), "fraghub_debug.txt")
     sys.stdout = open(log_path, 'w')
     sys.stderr = sys.stdout
 
 if not is_quiet_mode and is_main_process:
-    print(f"--- Démarrage de FragHub ---")
+    print(f"--- Starting FragHub ---")
     print(f"CWD: {os.getcwd()}")
     print(f"sys.argv: {sys.argv}")
 
-# Variables globales
+# Global variables
 loop = None
 last_emit_time = 0
-EMIT_THROTTLE = 0.05  # 20ms pour une fluidité maximale
+EMIT_THROTTLE = 0.05  # 20 ms for maximum smoothness
 
-# Configuration Socket.IO et FastAPI
-# ping_timeout allongé : le moteur Rust garde parfois le verrou Python (GIL) plusieurs dizaines de secondes,
-# ce qui empêche le serveur de répondre aux pings. Avec la valeur par défaut (20 s), l'interface croyait la
-# connexion morte, se reconnectait, et les messages envoyés pendant la coupure étaient perdus.
+# Socket.IO and FastAPI configuration
+# Longer ping_timeout: the Rust engine sometimes holds the Python lock (GIL) for several tens of seconds,
+# which stops the server from answering pings. With the default value (20 s), the interface thought the
+# connection was dead, reconnected, and the messages sent during the outage were lost.
 sio = socketio.AsyncServer(async_mode='asgi', cors_allowed_origins='*', ping_interval=25, ping_timeout=300)
 
 @asynccontextmanager
@@ -107,7 +107,7 @@ class FragHubParams(BaseModel):
     check_minimum_of_high_peaks_requiered: float
     check_minimum_of_high_peaks_requiered_intensity_percent: float
     check_minimum_of_high_peaks_requiered_no_peaks: float
-    # Défaut 1.0 : un client qui ne les envoie pas garde ces filtres actifs, comme avant ces réglages
+    # Default 1.0: a client that does not send them keeps these filters on, as before these settings
     low_resolution_ms2: float = 1.0
     ms2_chemical_crash_test: float = 1.0
     calculate_de_novo: float
@@ -117,17 +117,17 @@ class FragHubParams(BaseModel):
     json_enabled: float = Field(alias='json')
     mzspeclib_json: float = Field(alias='mzspeclib_json', default=1.0)
     reset_updates: float
-    # Journal de performances (PERF_LOGS) : 1.0 = écrit, 0.0 = non écrit (défaut). Ignoré par le moteur Rust.
-    write_perf_logs: float = 0.0
+    # # Performance log (PERF_LOGS): 1.0 = written, 0.0 = not written (default). Ignored by the Rust engine.
+    # write_perf_logs: float = 0.0
 
     model_config = ConfigDict(populate_by_name=True)
 
 def emit_to_frontend(event, data):
     global loop, last_emit_time
 
-    # Throttling UNIQUEMENT sur progress — tous les autres événements
-    # (total_items, prefix, step, completion, deletion…) passent toujours.
-    # Throttler total_items causait des resets perdus → barre qui saute à 100%.
+    # Throttling ONLY on progress — all the other events
+    # (total_items, prefix, step, completion, deletion…) always go through.
+    # Throttling total_items caused lost resets → bar jumping to 100%.
     if event == 'progress':
         current_time = time.time()
         if (current_time - last_emit_time) < EMIT_THROTTLE:
@@ -141,11 +141,11 @@ def emit_to_frontend(event, data):
             pass
 
 # --- CALLBACKS ---
-current_total_items = 0  # <-- Nouvelle variable globale
+current_total_items = 0  # <-- New global variable
 
-# État de la tâche en cours, renvoyé avec CHAQUE message de progression.
-# Si un message 'total_items' / 'prefix' / 'item_type' se perd (reconnexion du socket), l'interface
-# retrouve quand même la bonne tâche, son libellé, son total et son heure de début.
+# State of the current task, sent back with EVERY progress message.
+# If a 'total_items' / 'prefix' / 'item_type' message is lost (socket reconnection), the interface
+# still finds the right task, its label, its total and its start time.
 task_state = {'task': 0, 'total': 0, 'prefix': '', 'item_type': 'items', 'started': 0}
 
 def task_meta():
@@ -156,13 +156,13 @@ def progress_callback(*args):
     if global_stop_flag:
         raise Exception("Process stopped by user.")
     if args:
-        perf_log.on_progress(args[0])  # PERF_LOG
-        # Si on atteint 100%, on remet le chrono à zéro pour FORCER l'envoi
+        # perf_log.on_progress(args[0])  # PERF_LOG
+        # When 100% is reached, reset the timer to FORCE the send
         if args[0] >= current_total_items:
             last_emit_time = 0
 
         message = {'value': args[0], **task_meta()}
-        # Étapes d'écriture : le moteur envoie aussi les octets écrits (affichés en MB / GB et MB/s / GB/s)
+        # Writing steps: the engine also sends the bytes written (shown in MB / GB and MB/s / GB/s)
         if len(args) > 1:
             message['bytes'] = args[1]
         emit_to_frontend('progress', message)
@@ -171,46 +171,46 @@ def total_items_callback(*args):
     global last_emit_time, current_total_items
     last_emit_time = 0
     if args:
-        perf_log.on_total(args[0])  # PERF_LOG
-        current_total_items = args[0]  # <-- On enregistre le maximum
+        # perf_log.on_total(args[0])  # PERF_LOG
+        current_total_items = args[0]  # <-- Store the maximum
         task_state['task'] += 1
         task_state['total'] = args[0]
-        task_state['started'] = time.time() * 1000  # ms, même horloge que Date.now() côté interface
+        task_state['started'] = time.time() * 1000  # ms, same clock as Date.now() on the interface side
         emit_to_frontend('total_items', task_meta())
 
 def prefix_callback(*args):
     global last_emit_time
     last_emit_time = 0
     if args:
-        perf_log.on_prefix(args[0])  # PERF_LOG
+        # perf_log.on_prefix(args[0])  # PERF_LOG
         task_state['prefix'] = args[0]
         emit_to_frontend('prefix', args[0])
 
 def item_type_callback(*args):
     if args:
-        perf_log.on_item_type(args[0])  # PERF_LOG
+        # perf_log.on_item_type(args[0])  # PERF_LOG
         task_state['item_type'] = args[0]
         emit_to_frontend('item_type', args[0])
 
 def step_callback(*args):
     if args:
-        perf_log.on_step(args[0])  # PERF_LOG
+        # perf_log.on_step(args[0])  # PERF_LOG
         emit_to_frontend('step', args[0])
 
 def deletion_callback(*args):
     if args:
-        perf_log.on_deletion(args[0])  # PERF_LOG
+        # perf_log.on_deletion(args[0])  # PERF_LOG
         emit_to_frontend('deletion', args[0])
 
 def completion_callback(*args):
     if args:
-        perf_log.on_completion(args[0])  # PERF_LOG
+        # perf_log.on_completion(args[0])  # PERF_LOG
         if len(args) > 1:
             emit_to_frontend('completion', {'message': args[0], 'report_path': args[1]})
         else:
             emit_to_frontend('completion', {'message': args[0], 'report_path': None})
 
-# --- GESTION DU STOP ---
+# --- STOP HANDLING ---
 global_stop_flag = False
 def get_stop_flag(): return global_stop_flag
 
@@ -218,8 +218,8 @@ def get_stop_flag(): return global_stop_flag
 async def stop_analysis():
     global global_stop_flag
     global_stop_flag = True
-    # Indicateur partagé du moteur Rust, regardé par toutes ses boucles : arrêt en moins d'une seconde, et
-    # dossier de sortie remis comme avant le run (src/stop.rs, src/output_guard.rs)
+    # Shared flag of the Rust engine, checked by all its loops: stops in less than a second, and the
+    # output folder is restored as it was before the run (src/stop.rs, src/output_guard.rs)
     fraghub_rust.request_stop()
     return {"status": "stopped"}
 
@@ -233,8 +233,8 @@ async def get_report(path: str):
         return FileResponse(path)
     return {"error": "Report not found"}
 
-# --- BASE INTERNE : téléchargement au premier démarrage, suivi par l'écran de démarrage ---
-# state : "idle" (pas encore regardé), "downloading", "ready" ou "error". message : texte à afficher.
+# --- INTERNAL DATABASE: download on first start, followed by the startup screen ---
+# state: "idle" (not checked yet), "downloading", "ready" or "error". message: text to display.
 database_status = {"state": "idle", "percent": 0.0, "message": ""}
 database_status_lock = threading.Lock()
 
@@ -248,25 +248,25 @@ def _database_progress(phase, done, total):
         database_status.update(percent=100.0, message="Installing the molecule database…")
 
 def _prepare_database():
-    """Fil à part : télécharge la base interne absente, et note l'état pour /database-status."""
+    """Separate thread: downloads the missing internal database, and records the state for /database-status."""
     try:
         internal_database.ensure_internal_database(BASE_DIR, progress=_database_progress)
         database_status.update(state="ready", message="")
     except internal_database.InternalDatabaseError as e:
-        print(str(e), flush=True)   # message complet (cause, lien pour l'installer à la main) dans la console
+        print(str(e), flush=True)   # full message (cause, link to install it by hand) in the console
         database_status.update(state="error", message="Database download failed. Check your connection and restart FragHub.")
 
 @app.get("/database-status")
 async def get_database_status():
     """
-    État de la base interne. Au premier appel, lance son téléchargement si elle n'est pas sur le disque
-    (code source sans la base ; l'exécutable installé la contient déjà) et répond tout de suite : l'écran de
-    démarrage interroge cette adresse jusqu'à "ready" avant de demander /init-data.
+    State of the internal database. On the first call, starts its download if it is not on disk
+    (source code without the database; the installed executable already contains it) and answers at once: the
+    startup screen polls this address until "ready" before requesting /init-data.
     """
     with database_status_lock:
         if database_status["state"] == "idle":
             try:
-                # Absente, ou version précédente publiée (nouvelle version de FragHub) : téléchargée avec la progression
+                # Missing, or previous published version (new FragHub version): downloaded with progress
                 state = internal_database.local_state(BASE_DIR, internal_database.read_reference(BASE_DIR))
                 missing = state in ("absente", "ancienne")
             except internal_database.InternalDatabaseError as e:
@@ -285,22 +285,22 @@ async def get_database_status():
 async def init_data():
     if database_status["state"] == "downloading":
         raise HTTPException(status_code=503, detail="Database download in progress.")
-    # Base interne absente (code source sans la base) ou version précédente publiée : téléchargée ici, dans un fil à part pour que le serveur
-    # continue de répondre pendant ce temps. Si elle est déjà là, l'appel ne fait que comparer des tailles.
-    # Déjà faite par /database-status (« ready ») : pas refaite ici. Sinon, une mise à jour qui vient d'échouer
-    # (ancienne base gardée) serait retentée tout de suite, avec ses minutes d'attente.
+    # Internal database missing (source code without the database) or previous published version: downloaded here, in a separate thread so the server
+    # keeps answering meanwhile. If it is already there, the call only compares sizes.
+    # Already done by /database-status ("ready"): not redone here. Otherwise, an update that has just failed
+    # (old database kept) would be retried at once, with its minutes of waiting.
     if database_status["state"] != "ready":
         try:
             await asyncio.to_thread(internal_database.ensure_internal_database, BASE_DIR)
         except internal_database.InternalDatabaseError as e:
             print(str(e), flush=True)
             raise HTTPException(status_code=503, detail=str(e))
-    perf_t0 = time.perf_counter()  # PERF_LOG
+    # perf_t0 = time.perf_counter()  # PERF_LOG
     fraghub_rust.load_internal_databases(BASE_DIR)
-    perf_log.record_init(time.perf_counter() - perf_t0)  # PERF_LOG
+    # perf_log.record_init(time.perf_counter() - perf_t0)  # PERF_LOG
     return {"status": "loaded"}
 
-# --- EXÉCUTION ---
+# --- EXECUTION ---
 def execute_main_safely():
     try:
         # We need to capture the completion data from Rust so it doesn't close the GUI early
@@ -309,13 +309,13 @@ def execute_main_safely():
             nonlocal rust_completion_data
             rust_completion_data = (msg, report_path)
 
-        # Sortie mzSpecLib : le moteur Rust envoie les spectres par paquets à cet objet, qui les écrit
-        # avec la bibliothèque mzspeclib (en parallèle), pendant l'étape d'écriture des sorties
+        # mzSpecLib output: the Rust engine sends the spectra in batches to this object, which writes them
+        # with the mzspeclib library (in parallel), during the output writing step
         mzspeclib_sink = None
         if parameters_dict.get("mzspeclib_json", 0.0) == 1.0:
             mzspeclib_sink = mzspeclib_converter.MzSpecLibSink()
 
-        # Appel direct de la fonction Rust
+        # Direct call of the Rust function
         try:
             fraghub_rust.main_orchestrator(
                 parameters_dict,
@@ -333,18 +333,18 @@ def execute_main_safely():
             if mzspeclib_sink is not None:
                 mzspeclib_sink.close(terminate=True)
         
-        # Si l'utilisateur a cliqué sur stop ou s'il y a eu une erreur précoce dans Rust
+        # If the user clicked stop or there was an early error in Rust
         if rust_completion_data and rust_completion_data[0] == "Process stopped by user":
             if completion_callback:
                 completion_callback(rust_completion_data[0], rust_completion_data[1])
             return
 
-        # Une fois tout terminé, on envoie la vraie fin de process au GUI
+        # Once everything is done, send the real end of process to the GUI
         if completion_callback and rust_completion_data:
             completion_callback(rust_completion_data[0], rust_completion_data[1])
 
     except Exception as e:
-        # Gestion de l'interruption utilisateur spécifiée dans Rust
+        # Handling of the user interruption specified in Rust
         if str(e) == "Process stopped by user.":
             if deletion_callback:
                 deletion_callback("\n-- PROCESS INTERRUPTED BY USER --")
@@ -355,17 +355,18 @@ def execute_main_safely():
             if completion_callback:
                 completion_callback(f"Error: {str(e)}")
 
-def execute_main_safely_with_perf_log():  # PERF_LOG
-    # Interrupteur "Write perf logs" de l'onglet Projects : sans lui, aucun journal n'est écrit
-    # (les fonctions perf_log.on_* ne font rien tant qu'aucun run n'a été démarré avec perf_log.start).
-    if parameters_dict.get("write_perf_logs", 0.0) != 1.0:  # PERF_LOG
-        execute_main_safely()
-        return
-    perf_log.start(parameters_dict)  # PERF_LOG
-    try:  # PERF_LOG
-        execute_main_safely()  # PERF_LOG
-    finally:  # PERF_LOG
-        perf_log.finish()  # PERF_LOG
+# Performance log (PERF_LOG) disabled: no file is written. Uncomment to re-enable it.
+# def execute_main_safely_with_perf_log():  # PERF_LOG
+    # # "Write perf logs" switch of the Projects tab: without it, no log is written
+    # # (the perf_log.on_* functions do nothing until a run has been started with perf_log.start).
+    # if parameters_dict.get("write_perf_logs", 0.0) != 1.0:  # PERF_LOG
+        # execute_main_safely()
+        # return
+    # perf_log.start(parameters_dict)  # PERF_LOG
+    # try:  # PERF_LOG
+        # execute_main_safely()  # PERF_LOG
+    # finally:  # PERF_LOG
+        # perf_log.finish()  # PERF_LOG
 
 @app.post("/run-analysis")
 async def run_analysis(params: FragHubParams, background_tasks: BackgroundTasks):
@@ -374,7 +375,7 @@ async def run_analysis(params: FragHubParams, background_tasks: BackgroundTasks)
     params_data = params.model_dump(by_alias=True)
     for key, value in params_data.items():
         parameters_dict[key] = value
-    background_tasks.add_task(execute_main_safely_with_perf_log)  # PERF_LOG (avant : execute_main_safely)
+    background_tasks.add_task(execute_main_safely)
     return {"status": "started"}
 
 if __name__ == "__main__":
@@ -388,7 +389,7 @@ if __name__ == "__main__":
         parser.add_argument("--input_directory", nargs='+', required=True, help="List of input files/directories")
         parser.add_argument("--output_directory", type=str, required=True, help="Output directory path")
         
-        # Filtres on/off (yes/no)
+        # On/off filters (yes/no)
         parser.add_argument("--normalize_intensity", type=str, choices=['yes', 'no'], default='yes')
         parser.add_argument("--remove_peak_above_precursormz", type=str, choices=['yes', 'no'], default='yes')
         parser.add_argument("--check_minimum_peak_requiered", type=str, choices=['yes', 'no'], default='yes')
@@ -404,10 +405,10 @@ if __name__ == "__main__":
         parser.add_argument("--json", type=str, choices=['yes', 'no'], default='yes')
         parser.add_argument("--mzspeclib_json", type=str, choices=['yes', 'no'], default='yes')
         parser.add_argument("--reset_updates", type=str, choices=['yes', 'no'], default='no')
-        parser.add_argument("--write_perf_logs", type=str, choices=['yes', 'no'], default='no',
-                            help="Write a performance log in <output_directory>/PERF_LOGS (default: no, as in the GUI)")
+        # parser.add_argument("--write_perf_logs", type=str, choices=['yes', 'no'], default='no',
+                            # help="Write a performance log in <output_directory>/PERF_LOGS (default: no, as in the GUI)")
         
-        # Valeurs numériques (seuils, tolérances)
+        # Numeric values (thresholds, tolerances)
         parser.add_argument("--check_minimum_peak_requiered_n_peaks", type=float, default=3.0)
         parser.add_argument("--reduce_peak_list_max_peaks", type=float, default=500.0)
         parser.add_argument("--remove_spectrum_under_entropy_score_value", type=float, default=0.5)
@@ -419,62 +420,62 @@ if __name__ == "__main__":
         
         args = parser.parse_args()
         
-        # Résolution intelligente des chemins (fichiers et dossiers)
+        # Smart path resolution (files and folders)
         resolved_files = []
         for path in args.input_directory:
             if os.path.isfile(path):
                 resolved_files.append(os.path.abspath(path))
             elif os.path.isdir(path):
-                # Parcourt tous les sous-dossiers à la recherche de fichiers valides
+                # Walks all subfolders looking for valid files
                 for root, _, files in os.walk(path):
                     for file in files:
                         if file.lower().endswith(('.msp', '.mgf', '.csv', '.json', '.jsonl')):
                             resolved_files.append(os.path.abspath(os.path.join(root, file)))
             else:
-                print(f"[WARNING] Le chemin spécifié est introuvable : {path}")
+                print(f"[WARNING] The specified path does not exist: {path}")
 
         if not resolved_files:
-            print("\n[ERROR] Aucun fichier MS valide (.msp, .mgf, .csv, .json, .jsonl) trouvé dans les chemins spécifiés.")
+            print("\n[ERROR] No valid MS file (.msp, .mgf, .csv, .json, .jsonl) found in the specified paths.")
             sys.exit(1)
             
-        # Hydratation du parameters_dict avec les fichiers résolus et conversion yes/no
+        # Fill parameters_dict with the resolved files and convert yes/no
         args_dict = vars(args)
         
-        # Conversion transparente yes/no en 1.0/0.0 pour Rust
+        # Transparent yes/no to 1.0/0.0 conversion for Rust
         yes_no_keys = [
             'normalize_intensity', 'remove_peak_above_precursormz', 'check_minimum_peak_requiered',
             'reduce_peak_list', 'remove_spectrum_under_entropy_score', 'keep_mz_in_range',
-            'check_minimum_of_high_peaks_requiered', 'low_resolution_ms2', 'ms2_chemical_crash_test', 'calculate_de_novo', 'csv', 'msp', 'json', 'mzspeclib_json', 'reset_updates', 'write_perf_logs'
+            'check_minimum_of_high_peaks_requiered', 'low_resolution_ms2', 'ms2_chemical_crash_test', 'calculate_de_novo', 'csv', 'msp', 'json', 'mzspeclib_json', 'reset_updates'
         ]
         for key in yes_no_keys:
             args_dict[key] = 1.0 if args_dict[key] == 'yes' else 0.0
             
         args_dict['input_directory'] = resolved_files
-        # Nom de la base de chaque fichier, deviné d'après son nom comme dans l'onglet INPUT de l'interface
-        # (« Unknown » si rien n'est reconnu). Avant, tous les spectres de la ligne de commande étaient « Unknown ».
+        # Database name of each file, guessed from its name as in the INPUT tab of the interface
+        # ("Unknown" if nothing is recognized). Before, all command-line spectra were "Unknown".
         args_dict['input_db_names'] = {f: database_name.guess_database_name(f) for f in resolved_files}
         parameters_dict.update(args_dict)
         
         if not args.quiet:
             print("\n========================================")
-            print("          FragHub CLI Mode Actif          ")
+            print("          FragHub CLI Mode Active          ")
             print("========================================\n")
         
-        # Base interne absente (code source sans la base) ou version précédente : téléchargée depuis Zenodo avant le chargement
+        # Internal database missing (source code without the database) or previous version: downloaded from Zenodo before loading
         try:
             internal_database.ensure_internal_database(BASE_DIR)
         except internal_database.InternalDatabaseError as e:
             print(str(e), file=sys.stderr)
             sys.exit(1)
 
-        # Chargement initial des bases
-        perf_t0 = time.perf_counter()  # PERF_LOG
+        # Initial loading of the databases
+        # perf_t0 = time.perf_counter()  # PERF_LOG
         fraghub_rust.load_internal_databases(BASE_DIR)
-        perf_log.record_init(time.perf_counter() - perf_t0)  # PERF_LOG
+        # perf_log.record_init(time.perf_counter() - perf_t0)  # PERF_LOG
         
         global_start_time = time.time()
         
-        # Variables pour la barre de progression en console
+        # Variables for the console progress bar
         cli_total_items = [0]
         cli_current_prefix = [""]
         cli_start_time = [0.0]
@@ -482,10 +483,10 @@ if __name__ == "__main__":
         cli_item_type = ["items"]
 
         def cli_progress_callback(*cb_args):
-            if cb_args: perf_log.on_progress(cb_args[0])  # PERF_LOG
+            # if cb_args: perf_log.on_progress(cb_args[0])  # PERF_LOG
             if args.quiet or not cb_args: return
             val = cb_args[0]
-            written = cb_args[1] if len(cb_args) > 1 else None  # octets écrits (étapes d'écriture)
+            written = cb_args[1] if len(cb_args) > 1 else None  # bytes written (writing steps)
             total = cli_total_items[0]
             start_t = cli_start_time[0]
             if total > 0:
@@ -494,7 +495,7 @@ if __name__ == "__main__":
                 filled_length = int(bar_length * percent)
                 bar = '█' * filled_length + '░' * (bar_length - filled_length)
                 
-                # Calculs de temps et vitesse
+                # Time and speed calculations
                 elapsed = time.time() - start_t
                 speed = val / elapsed if elapsed > 0 else 0
                 remaining = (total - val) / speed if speed > 0 else 0
@@ -507,74 +508,74 @@ if __name__ == "__main__":
                     if h > 0: return f"{h:02d}:{m:02d}:{s:02d}"
                     return f"{m:02d}:{s:02d}"
                 
-                # Couleurs ANSI (Bleu clair = en cours, Vert = terminé)
+                # ANSI colors (light blue = running, green = done)
                 color = '\033[96m' if val < total else '\033[92m'
                 reset = '\033[0m'
                 
                 stats = f"[{format_time(elapsed)} < {format_time(remaining)}, {rate}]"
                 
-                # \033[K permet d'effacer le reste de la ligne pour éviter les artefacts visuels
+                # \033[K clears the rest of the line to avoid visual artifacts
                 print(f"\r  {color}[{bar}]{reset} {percent*100:.1f}% | {counts} {stats}\033[K", end="", flush=True)
                 if val >= total:
-                    print() # Nouvelle ligne à 100%
+                    print() # New line at 100%
                     
         def cli_total_items_callback(*cb_args):
-            if cb_args: perf_log.on_total(cb_args[0])  # PERF_LOG
+            # if cb_args: perf_log.on_total(cb_args[0])  # PERF_LOG
             if cb_args:
                 cli_total_items[0] = cb_args[0]
-                cli_start_time[0] = time.time() # Reset chrono au début de chaque étape
+                cli_start_time[0] = time.time() # Reset the timer at the start of each step
             
         def cli_prefix_callback(*cb_args):
-            if cb_args: perf_log.on_prefix(cb_args[0])  # PERF_LOG
+            # if cb_args: perf_log.on_prefix(cb_args[0])  # PERF_LOG
             if args.quiet or not cb_args: return
             prefix = cb_args[0]
             cli_current_prefix[0] = prefix
-            # Flèche de tâche et texte en blanc/gris
+            # Task arrow and text in white/gray
             print(f"\n\033[1;37m▶ {prefix}\033[0m")
             
         def cli_item_type_callback(*cb_args):
             if cb_args:
-                perf_log.on_item_type(cb_args[0])  # PERF_LOG
-                cli_item_type[0] = str(cb_args[0])  # unité de la barre : octets (MB/s) ou éléments
+                # perf_log.on_item_type(cb_args[0])  # PERF_LOG
+                cli_item_type[0] = str(cb_args[0])  # bar unit: bytes (MB/s) or items
             
         def cli_step_callback(*cb_args):
-            if cb_args: perf_log.on_step(cb_args[0])  # PERF_LOG
+            # if cb_args: perf_log.on_step(cb_args[0])  # PERF_LOG
             if args.quiet or not cb_args: return
             step = cb_args[0]
-            # Étape principale en jaune et en gras
+            # Main step in bold yellow
             print(f"\n\033[1;33m=== {step} ===\033[0m")
             
         def cli_completion_callback(*cb_args):
-            if cb_args: perf_log.on_completion(cb_args[0])  # PERF_LOG
+            # if cb_args: perf_log.on_completion(cb_args[0])  # PERF_LOG
             if args.quiet or not cb_args: return
             msg = cb_args[0]
-            # Message de fin en vert
+            # End message in green
             print(f"\n\033[1;32m✔ {msg}\033[0m\n")
             
         def cli_deletion_callback(*cb_args):
-            if cb_args: perf_log.on_deletion(cb_args[0])  # PERF_LOG
+            # if cb_args: perf_log.on_deletion(cb_args[0])  # PERF_LOG
             if args.quiet or not cb_args: return
             msg = cb_args[0]
-            # Rapports de suppression en rouge/orange
+            # Deletion reports in red/orange
             print(f"\033[38;5;208m[REPORT] {msg}\033[0m")
             
         def cli_get_stop_flag():
-            return False # Pas d'interruption via UI en mode CLI (l'utilisateur fera Ctrl+C)
+            return False # No UI interruption in CLI mode (the user will press Ctrl+C)
 
         with_mzspeclib = parameters_dict.get("mzspeclib_json", 0.0) == 1.0
 
-        # Journal de performances seulement si --write_perf_logs yes (comme l'interrupteur de l'onglet Projects).
-        # Sinon perf_log n'est pas démarré : ses fonctions ne font rien et finish() n'écrit aucun fichier.
-        if parameters_dict.get("write_perf_logs", 0.0) == 1.0:  # PERF_LOG
-            perf_log.start(parameters_dict)  # PERF_LOG
-        # Sortie mzSpecLib, comme dans l'interface (execute_main_safely) : le moteur Rust envoie les spectres
-        # à cet objet, qui écrit <output_directory>/mzSpecLib pendant l'étape d'écriture des sorties.
+        # # Performance log only with --write_perf_logs yes (like the switch of the Projects tab).
+        # # Otherwise perf_log is not started: its functions do nothing and finish() writes no file.
+        # if parameters_dict.get("write_perf_logs", 0.0) == 1.0:  # PERF_LOG
+            # perf_log.start(parameters_dict)  # PERF_LOG
+        # mzSpecLib output, as in the interface (execute_main_safely): the Rust engine sends the spectra
+        # to this object, which writes <output_directory>/mzSpecLib during the output writing step.
         mzspeclib_sink = mzspeclib_converter.MzSpecLibSink() if with_mzspeclib else None
-        # Ctrl+C : arrêt propre par le moteur Rust (dossier de sortie remis comme avant le run) ; un deuxième Ctrl+C
-        # quitte tout de suite. Avant, Ctrl+C n'était vu qu'au retour du moteur dans Python.
+        # Ctrl+C: clean stop by the Rust engine (output folder restored as before the run); a second Ctrl+C
+        # quits at once. Before, Ctrl+C was only seen when the engine returned to Python.
         fraghub_rust.install_ctrl_c_handler()
         try:
-            # Lancement de l'orchestrateur de façon synchrone dans le thread principal
+            # Run the orchestrator synchronously in the main thread
             fraghub_rust.main_orchestrator(
                 parameters_dict,
                 cli_progress_callback,
@@ -589,19 +590,19 @@ if __name__ == "__main__":
             )
         except Exception as e:
             if str(e) == "Process stopped by user.":
-                print("\n[STOP] Traitement arrêté : le dossier de sortie a été remis comme avant le run.")
-                perf_log.finish("Arrêté par l'utilisateur")  # PERF_LOG
+                print("\n[STOP] Processing stopped: the output folder has been restored as it was before the run.")
+                # perf_log.finish("Stopped by the user")  # PERF_LOG
                 sys.exit(130)
-            print(f"\n[ERROR] Une erreur s'est produite : {e}")
-            perf_log.finish(f"Erreur : {e}")  # PERF_LOG
+            print(f"\n[ERROR] An error occurred: {e}")
+            # perf_log.finish(f"Error: {e}")  # PERF_LOG
             sys.exit(1)
         finally:
             if mzspeclib_sink is not None:
                 mzspeclib_sink.close(terminate=True)
 
-        perf_log.finish()  # PERF_LOG
+        # perf_log.finish()  # PERF_LOG
             
-        # Calcul et affichage du temps total
+        # Compute and display the total time
         total_time = time.time() - global_start_time
         def format_total(seconds):
             m, s = divmod(int(seconds), 60)
@@ -617,5 +618,5 @@ if __name__ == "__main__":
             
         sys.exit(0)
     else:
-        # Lancement normal du GUI (FastAPI / Uvicorn / WebSockets)
+        # Normal GUI launch (FastAPI / Uvicorn / WebSockets)
         uvicorn.run(socket_app, host="127.0.0.1", port=8000)

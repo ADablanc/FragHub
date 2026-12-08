@@ -3,7 +3,7 @@ use pyo3::prelude::*;
 use std::time::SystemTime;
 use chrono::Local;
 
-// On importe toutes les fonctions du module pour pouvoir les utiliser
+// Import every processing function the orchestrator uses
 use crate::parsers::dispatcher::parsing_to_dict_processing;
 use crate::splash_generator::generate_splash_processing;
 use crate::duplicatas_remover::remove_duplicatas_processing;
@@ -23,34 +23,34 @@ use crate::set_projects::{init_project, reset_updates_for_run};
 use crate::deletion_report::DeletionReport;
 use crate::mz_correction::mz_correction_processing;
 
-/// La "Tour de Contrôle" de l'application Rust.
+/// The "control tower" of the Rust application.
 ///
-/// Pour un développeur Python : C'est l'équivalent du script principal (votre ancien `main.py`).
-/// C'est cette fonction précise que l'interface Vue.js (via Python) appelle lorsqu'on clique sur "Lancer".
-/// Observez comment on extrait les arguments Python (`parameters_dict`) et comment on appelle
-/// régulièrement `check_stop_flag()` pour permettre à l'utilisateur d'annuler le traitement 
-/// depuis l'interface à n'importe quel moment, proprement.
+/// For a Python developer: this is the equivalent of the main script (the former `main.py`).
+/// This is the exact function the Vue.js interface (through Python) calls when the user clicks "Run".
+/// Note how the Python arguments (`parameters_dict`) are extracted and how `check_stop_flag()`
+/// is called regularly so the user can cancel the processing cleanly
+/// from the interface at any time.
 ///
 /// # Arguments
-/// * `py` (Python) : Token d'accès au GIL.
-/// * `parameters_dict` (&PyDict) : Les paramètres choisis par l'utilisateur dans l'UI.
-/// * `progress_callback` (Option<PyObject>) : Fonction de rappel pour la progression.
-/// * `total_items_callback` (Option<PyObject>) : Fonction de rappel pour le nombre total d'éléments.
-/// * `prefix_callback` (Option<PyObject>) : Fonction de rappel pour l'étape en cours.
-/// * `item_type_callback` (Option<PyObject>) : Fonction de rappel pour l'unité (spectra, MB, etc.).
-/// * `step_callback` (Option<PyObject>) : Fonction de rappel pour le log.
-/// * `completion_callback` (Option<PyObject>) : Fonction de rappel pour la fin de processus.
-/// * `deletion_callback` (Option<PyObject>) : Fonction de rappel pour les rapports de suppression.
-/// * `stop_flag` (Option<PyObject>) : Fonction de rappel (bool) indiquant si l'utilisateur a cliqué sur "Stop".
-/// * `mzspeclib_sink` (Option<PyObject>) : Objet Python qui écrit les fichiers mzSpecLib
-///   (`mzspeclib_converter.MzSpecLibSink`) ; utilisé si le paramètre `mzspeclib_json` vaut 1.
+/// * `py` (Python): GIL access token.
+/// * `parameters_dict` (&PyDict): the parameters chosen by the user in the UI.
+/// * `progress_callback` (Option<PyObject>): callback for the progress.
+/// * `total_items_callback` (Option<PyObject>): callback for the total number of items.
+/// * `prefix_callback` (Option<PyObject>): callback for the current step.
+/// * `item_type_callback` (Option<PyObject>): callback for the unit (spectra, MB, etc.).
+/// * `step_callback` (Option<PyObject>): callback for the log.
+/// * `completion_callback` (Option<PyObject>): callback for the end of the process.
+/// * `deletion_callback` (Option<PyObject>): callback for the deletion reports.
+/// * `stop_flag` (Option<PyObject>): callback (bool) telling whether the user clicked "Stop".
+/// * `mzspeclib_sink` (Option<PyObject>): Python object that writes the mzSpecLib files
+///   (`mzspeclib_converter.MzSpecLibSink`); used if the `mzspeclib_json` parameter is 1.
 ///
-/// Arrêt : en plus de `stop_flag`, le bouton stop (`request_stop`) et Ctrl+C (`install_ctrl_c_handler`) lèvent un
-/// indicateur partagé (stop.rs) que toutes les boucles longues regardent : l'arrêt a lieu en moins d'une seconde.
-/// Si le run s'arrête ou échoue, le dossier de sortie est remis exactement comme avant le run (output_guard.rs).
+/// Stopping: besides `stop_flag`, the stop button (`request_stop`) and Ctrl+C (`install_ctrl_c_handler`) raise a
+/// shared flag (stop.rs) that every long loop watches: the run stops in less than a second.
+/// If the run stops or fails, the output folder is restored exactly as it was before the run (output_guard.rs).
 ///
 /// # Returns
-/// * `PyResult<i32>` : 0 si le traitement a réussi.
+/// * `PyResult<i32>`: 0 if the processing succeeded.
 #[pyfunction]
 #[pyo3(signature = (parameters_dict, progress_callback=None, total_items_callback=None, prefix_callback=None, item_type_callback=None, step_callback=None, completion_callback=None, deletion_callback=None, stop_flag=None, mzspeclib_sink=None))]
 #[allow(clippy::too_many_arguments)]
@@ -73,10 +73,10 @@ pub fn main_orchestrator(
     match &result {
         Ok(_) => crate::output_guard::commit(),
         Err(_) => {
-            // Arrêt ou erreur : dossier de sortie remis comme avant le run
+            // Stop or error: output folder restored as it was before the run
             let failed = py.allow_threads(crate::output_guard::rollback);
             for f in failed {
-                eprintln!("[FragHub] Fichier de sortie non remis dans son état d'avant le run : {f}");
+                eprintln!("[FragHub] Output file not restored to its pre-run state : {f}");
             }
         }
     }
@@ -98,7 +98,7 @@ fn run_orchestrator(
     mzspeclib_sink: Option<PyObject>,
 ) -> PyResult<i32> {
 
-    // Indicateur partagé (stop.rs), et indicateur Python d'avant (gardé : il lève aussi l'indicateur partagé)
+    // Shared flag (stop.rs), and the former Python flag (kept: it also raises the shared flag)
     let check_stop_flag = || -> PyResult<()> {
         crate::stop::check()?;
         if let Some(cb) = &stop_flag {
@@ -113,7 +113,7 @@ fn run_orchestrator(
 
     let start_time = SystemTime::now();
 
-    // 1. Initialisation
+    // 1. Initialization
     let output_directory: String = parameters_dict.get_item("output_directory")?.unwrap().extract()?;
     let input_paths_any = parameters_dict.get_item("input_directory")?.unwrap();
     let input_paths: Vec<String> = input_paths_any.extract()?;
@@ -123,7 +123,7 @@ fn run_orchestrator(
 
     let reset_updates_val: f64 = parameters_dict.get_item("reset_updates")?.unwrap().extract()?;
     if reset_updates_val == 1.0 {
-        // Ancien contenu mis de côté (et non supprimé) : remis si le run s'arrête
+        // Old content set aside (not deleted): restored if the run stops
         reset_updates_for_run(&output_directory)?;
     }
     init_project(output_directory.clone())?;
@@ -182,7 +182,7 @@ fn run_orchestrator(
     let ordered_columns_str = vec!["FILENAME", "DATABASE_NAME", "FILEHASH", "PREDICTED", "SPLASH", "SPECTRUMID", "RESOLUTION", "SYNON", "IONIZATION", "MSLEVEL", "FRAGMENTATIONMETHODE", "NAME", "PRECURSORMZ", "EXACTMASS", "AVERAGEMASS", "PRECURSORTYPE", "INSTRUMENTTYPE", "INSTRUMENT", "SMILES", "INCHI", "INCHIKEY", "COLLISIONENERGY", "FORMULA", "RT", "IONMODE", "COMMENT", "ENTROPY", "CLASSYFIRE_SUPERCLASS", "CLASSYFIRE_CLASS", "CLASSYFIRE_SUBCLASS", "NPCLASS_PATHWAY", "NPCLASS_SUPERCLASS", "NPCLASS_CLASS", "NUM PEAKS", "PEAKS_LIST"];
     let ordered_columns: Vec<String> = ordered_columns_str.into_iter().map(|s| s.to_string()).collect();
 
-    // (Le dédoublonnage a été déplacé après RDKit et la correction de masse, voir STEP 6.7.)
+    // (Duplicate removal was moved after RDKit and the mass correction, see STEP 6.7.)
 
     // STEP 4: UPDATES
     let mut update = false;
@@ -224,13 +224,13 @@ fn run_orchestrator(
         }
 
         spectrum_list = spectrum_cleaning_processing(
-            // std::mem::take : on passe la liste elle-même (elle est remplacée juste après par le résultat),
-            // au lieu d'une copie complète de tous les spectres qui était ensuite libérée.
+            // std::mem::take: the list itself is passed (it is replaced right after by the result),
+            // instead of a full copy of every spectrum that was then freed.
             py, std::mem::take(&mut spectrum_list), output_directory.clone(), ordered_columns.clone(), &mut deletion_report, &params_f64, update,
             progress_callback.clone(), total_items_callback.clone(), prefix_callback.clone(), item_type_callback.clone()
         )?;
 
-        // ---> AJOUT DU BLOC DELETION CALLBACK (COMME EN PYTHON) <---
+        // ---> DELETION CALLBACK BLOCK (AS IN PYTHON) <---
         if let Some(cb) = &deletion_callback {
             let report = &deletion_report;
             let msg = format!(
@@ -238,7 +238,7 @@ fn run_orchestrator(
                 report.no_peaks_list,
                 report.no_smiles_no_inchi_no_inchikey,
                 report.no_precursor_mz,
-                report.no_or_bad_adduct, // Intégré ici
+                report.no_or_bad_adduct, // Included here
                 report.low_entropy_score,
                 report.minimum_peaks_not_requiered,
                 report.all_peaks_above_precursor_mz,
@@ -264,7 +264,7 @@ fn run_orchestrator(
             progress_callback.clone(), total_items_callback.clone(), prefix_callback.clone(), item_type_callback.clone()
         )?;
 
-        // ---> AJOUT DE LA MISE À JOUR MOLS (COMME EN PYTHON) <---
+        // ---> MOLS UPDATE (AS IN PYTHON) <---
         if let Some(cb) = &deletion_callback {
             let report = &deletion_report;
             cb.call1(py, (format!("No smiles, no inchi, no inchikey (updated): {}", report.no_smiles_no_inchi_no_inchikey),))?;
@@ -277,8 +277,8 @@ fn run_orchestrator(
         if let Some(cb) = &step_callback { cb.call1(py, ("Mass & Adduct Correction",))?; }
         py.allow_threads(|| { std::thread::sleep(std::time::Duration::from_millis(10)); });
 
-        // Filtres low_resolution_ms2 et ms2_chemical_crash_test : actifs s'ils ne sont pas donnés
-        // (même comportement qu'avant ces réglages)
+        // low_resolution_ms2 and ms2_chemical_crash_test filters: active if not given
+        // (same behaviour as before these settings existed)
         let low_resolution: f64 = parameters_dict.get_item("low_resolution_ms2")?.map(|v| v.extract().unwrap_or(1.0)).unwrap_or(1.0);
         let crash_test: f64 = parameters_dict.get_item("ms2_chemical_crash_test")?.map(|v| v.extract().unwrap_or(1.0)).unwrap_or(1.0);
         spectrum_list = mz_correction_processing(
@@ -294,10 +294,10 @@ fn run_orchestrator(
         check_stop_flag()?;
 
         // STEP 6.7: DUPLICATAS (SPLASH + INCHIKEY)
-        // Après le nettoyage, RDKit et la correction de masse : l'InChIKey est alors réparée ou calculée
-        // par RDKit, et seuls des spectres valides sont comparés. Avant (juste après le calcul du SPLASH),
-        // les spectres sans InChIKey dans le fichier n'étaient jamais dédoublonnés, et le doublon gardé
-        // pouvait être supprimé ensuite alors que son jumeau, déjà jeté, aurait été gardé.
+        // After cleaning, RDKit and the mass correction: the InChIKey has then been repaired or computed
+        // by RDKit, and only valid spectra are compared. Before (right after the SPLASH computation),
+        // spectra without an InChIKey in the file were never deduplicated, and the kept duplicate
+        // could be deleted afterwards while its twin, already discarded, would have been kept.
         py.allow_threads(|| { std::thread::sleep(std::time::Duration::from_millis(10)); });
         if let Some(cb) = &step_callback { cb.call1(py, ("Removing Duplicates",))?; }
         py.allow_threads(|| { std::thread::sleep(std::time::Duration::from_millis(10)); });
@@ -371,18 +371,18 @@ fn run_orchestrator(
             item_type_callback.clone()
         )?;
 
-        // La liste complète est donnée au tri (déplacée, pas copiée) : avant, elle était copiée dans les tables puis
-        // libérée, d'où un pic de mémoire avec les deux en même temps.
+        // The full list is given to the sorting (moved, not copied): before, it was copied into the tables and then
+        // freed, hence a memory peak with both at the same time.
 
-        // 12 bibliothèques : POS / NEG × LC / GC / DI × expérimental / in silico (splitter::Libraries)
+        // 12 libraries: POS / NEG × LC / GC / DI × experimental / in silico (splitter::Libraries)
 
         check_stop_flag()?;
 
         // STEP 11: MSP / CSV / JSON
-        // Les tables sont passées par référence (&) aux fonctions d'écriture, qui ne font que les lire :
-        // avant, chaque fonction recevait une copie complète (.clone()), d'où un pic de mémoire.
-        // Le texte MSP est fabriqué pendant l'écriture (writers/msp_writer.rs) : il n'est plus préparé d'avance
-        // pour tous les spectres (étape « Converting CSV to MSP » supprimée).
+        // The tables are passed by reference (&) to the writing functions, which only read them:
+        // before, each function received a full copy (.clone()), hence a memory peak.
+        // The MSP text is built while writing (writers/msp_writer.rs): it is no longer prepared in advance
+        // for every spectrum (« Converting CSV to MSP » step removed).
         let msp_val: f64 = parameters_dict.get_item("msp")?.map(|v| v.extract().unwrap_or(0.0)).unwrap_or(0.0);
         check_stop_flag()?;
 
@@ -414,8 +414,8 @@ fn run_orchestrator(
 
         }
 
-        // mzSpecLib : spectres envoyés par paquets au Python, qui les écrit avec la bibliothèque mzspeclib
-        // (ne dépend plus des fichiers MSP)
+        // mzSpecLib: spectra sent in batches to Python, which writes them with the mzspeclib library
+        // (no longer depends on the MSP files)
         let mzspeclib_val: f64 = parameters_dict.get_item("mzspeclib_json")?.map(|v| v.extract().unwrap_or(0.0)).unwrap_or(0.0);
         if mzspeclib_val == 1.0 {
             if let Some(sink) = &mzspeclib_sink {
@@ -429,8 +429,8 @@ fn run_orchestrator(
 
         if let Some(cb) = &deletion_callback {
             let report = &deletion_report;
-            // Tous les compteurs, comme le total du rapport HTML (report.rs). Avant, les suppressions de l'étape
-            // « Mass & Adduct Correction » (MS2 de basse résolution, contrôle chimique des fragments) manquaient.
+            // Every counter, like the total of the HTML report (report.rs). Before, the deletions of the
+            // « Mass & Adduct Correction » step (low-resolution MS2, chemical check of the fragments) were missing.
             let total_deletions = report.duplicatas_removed + report.previously_cleaned + report.no_peaks_list + report.no_smiles_no_inchi_no_inchikey + report.no_precursor_mz + report.no_or_bad_adduct + report.low_entropy_score + report.minimum_peaks_not_requiered + report.all_peaks_above_precursor_mz + report.no_peaks_in_mz_range + report.minimum_high_peaks_not_requiered + report.low_resolution_ms2 + report.ms2_chemical_crash;
             cb.call1(py, (format!("Total deletions: {}", total_deletions),))?;
         }

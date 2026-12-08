@@ -1,9 +1,9 @@
-// Outils communs aux tests de l'interface (voir TESTS.md, « Interface »).
+// Helpers shared by the interface tests (see TESTS.md, "Interface").
 import { useState } from '#imports'
 
-// Réglages par défaut de l'interface : ceux de app.vue (copiés ici pour que les tests ne dépendent pas de l'ordre
-// dans lequel les composants sont montés). tests/test_interface.py vérifie, côté Python, que app.vue donne bien ces
-// valeurs, et qu'elles sont les mêmes que celles de la ligne de commande.
+// Default interface settings: those of app.vue (copied here so that the tests do not depend on the order
+// in which the components are mounted). tests/test_interface.py checks, on the Python side, that app.vue does give these
+// values, and that they are the same as those of the command line.
 export const DEFAULTS = {
   input_directory: [],
   output_directory: '',
@@ -30,17 +30,16 @@ export const DEFAULTS = {
   json: 1.0,
   mzspeclib_json: 1.0,
   reset_updates: 0.0,
-  write_perf_logs: 0.0,
 }
 
-/** Remet les réglages partagés (useState('parameters')) à une valeur connue avant chaque test, et les renvoie. */
+/** Resets the shared settings (useState('parameters')) to a known value before each test, and returns them. */
 export function resetParameters(values = DEFAULTS) {
   const parameters = useState('parameters', () => ({}))
   parameters.value = JSON.parse(JSON.stringify(values))
   return parameters
 }
 
-/** Réglages vides : chaque onglet doit alors poser ses propres valeurs par défaut. */
+/** Empty settings: each tab must then set its own default values. */
 export function emptyParameters() {
   return resetParameters({ input_directory: [], output_directory: '' })
 }

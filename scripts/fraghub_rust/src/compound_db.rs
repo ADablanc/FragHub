@@ -1,36 +1,36 @@
 // src/compound_db.rs
-//! Base interne des composés (PubChem + ClassyFire + NPClassifier), gardée en RAM sous forme compacte.
+//! Internal compound database (PubChem + ClassyFire + NPClassifier), kept in RAM in a compact form.
 //!
-//! Pour un développeur Python : avant, chaque composé était un petit dictionnaire Python-like
-//! (`HashMap<String, HashMap<String, String>>`) : les 13 noms de colonnes étaient recopiés
-//! 7 millions de fois, les nombres et les classes convertis en texte, avec des dizaines de petites
-//! allocations par ligne (≈ 14 Go au total).
+//! For a Python developer: previously, each compound was a small Python-like dictionary
+//! (`HashMap<String, HashMap<String, String>>`): the 13 column names were copied
+//! 7 million times, numbers and classes converted to text, with dozens of small
+//! allocations per row (≈ 14 GB in total).
 //!
-//! Ici on garde directement les colonnes Polars lues dans les fichiers parquet (format Arrow :
-//! le texte est stocké d'un bloc, les classes chimiques sont des catégories stockées une seule fois,
-//! les masses restent des f64), et on ajoute un index INCHIKEY → numéro de ligne.
+//! Here we directly keep the Polars columns read from the parquet files (Arrow format:
+//! text is stored in one block, chemical classes are categories stored only once,
+//! masses stay f64), and we add an INCHIKEY → row number index.
 //!
-//! Le résultat d'une recherche est EXACTEMENT celui de l'ancienne version :
-//! - la valeur est convertie en texte au moment de la lecture, avec la même règle qu'avant
-//!   (`valeur_en_texte`, copie de l'ancien code) ;
-//! - si un INCHIKEY apparaît plusieurs fois, c'est la dernière occurrence lue qui gagne,
-//!   comme avec l'ancien `HashMap::insert` / `extend` ;
-//! - une colonne absente d'un fichier renvoie `None`, une valeur nulle renvoie `Some("")`.
+//! The result of a lookup is EXACTLY the one of the old version:
+//! - the value is converted to text when it is read, with the same rule as before
+//!   (`value_as_text`, copy of the old code);
+//! - if an INCHIKEY appears several times, the last occurrence read wins,
+//!   as with the old `HashMap::insert` / `extend`;
+//! - a column missing from a file returns `None`, a null value returns `Some("")`.
 //!
-//! Ce module ne dépend pas de PyO3, pour pouvoir être testé seul.
+//! This module does not depend on PyO3, so that it can be tested on its own.
 
 use hashbrown::HashMap;
 use polars::prelude::*;
 use std::fs;
 use std::path::Path;
 
-/// Longueur d'un InChIKey standard (ex. "PGWQMEOSXZWQQQ-UHFFFAOYSA-N").
+/// Length of a standard InChIKey (e.g. "PGWQMEOSXZWQQQ-UHFFFAOYSA-N").
 const STANDARD_KEY_LEN: usize = 27;
 
-/// Conversion d'une cellule Polars en texte : même règle que l'ancien `read_parquet_to_dict_of_dicts`, sauf
-/// pour les colonnes en catégorie (ontologies : NPCLASS_*, CLASSYFIRE_*) : leur affichage Polars ajoutait des
-/// guillemets ("\"Alkaloids\"", "\"NOT FOUND\""), recopiés tels quels dans les sorties. On prend le texte seul.
-pub fn valeur_en_texte(val: AnyValue) -> String {
+/// Converts a Polars cell to text: same rule as the old `read_parquet_to_dict_of_dicts`, except
+/// for categorical columns (ontologies: NPCLASS_*, CLASSYFIRE_*): their Polars display added
+/// quotes ("\"Alkaloids\"", "\"NOT FOUND\""), copied as-is into the outputs. We take the text alone.
+pub fn value_as_text(val: AnyValue) -> String {
     match val {
         AnyValue::String(s) => s.to_string(),
         AnyValue::StringOwned(s) => s.to_string(),
@@ -42,14 +42,14 @@ pub fn valeur_en_texte(val: AnyValue) -> String {
     }
 }
 
-/// Les colonnes d'un fichier parquet, alignées sur la liste globale des colonnes (`CompoundDb::columns`).
-/// `None` = colonne absente de ce fichier.
+/// The columns of a parquet file, aligned on the global column list (`CompoundDb::columns`).
+/// `None` = column missing from this file.
 #[derive(Default)]
 struct Frame {
     columns: Vec<Option<Series>>,
 }
 
-/// Emplacement d'un composé dans la base (renvoyé par `locate`, utilisé par `value`).
+/// Location of a compound in the database (returned by `locate`, used by `value`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RowLocation {
     pub frame: usize,
@@ -58,27 +58,27 @@ pub struct RowLocation {
 
 #[derive(Default)]
 pub struct CompoundDb {
-    /// Noms des colonnes (hors colonne clé), dans l'ordre où on les a rencontrées.
+    /// Column names (key column excluded), in the order they were met.
     columns: Vec<String>,
     frames: Vec<Frame>,
-    /// Numéro global de la première ligne de chaque fichier (pour retrouver le fichier d'une ligne).
+    /// Global number of the first row of each file (to find the file of a row).
     frame_starts: Vec<u32>,
-    /// Index des InChIKey standards (27 caractères) : clé stockée en place, sans allocation.
+    /// Index of standard InChIKeys (27 characters): key stored in place, without allocation.
     index_standard: HashMap<[u8; STANDARD_KEY_LEN], u32>,
-    /// Index des autres clés (longueur inhabituelle), au cas où.
+    /// Index of the other keys (unusual length), just in case.
     index_other: HashMap<Box<str>, u32>,
-    /// Nombre total de lignes chargées (tous fichiers confondus).
+    /// Total number of rows loaded (all files together).
     total_rows: usize,
 }
 
 impl CompoundDb {
-    /// Charge un dossier de fichiers parquet (ou un fichier unique), comme l'ancien `load_internal_databases`.
-    /// Les fichiers illisibles sont ignorés silencieusement, comme avant.
+    /// Loads a folder of parquet files (or a single file), like the old `load_internal_databases`.
+    /// Unreadable files are silently ignored, as before.
     pub fn load(parquet_path: &Path, key_col: &str) -> CompoundDb {
         let mut db = CompoundDb::default();
         if parquet_path.is_dir() {
             if let Ok(entries) = fs::read_dir(parquet_path) {
-                // Même ordre de lecture qu'avant (ordre de read_dir) : important quand une clé est en double.
+                // Same reading order as before (read_dir order): matters when a key is duplicated.
                 for entry in entries.flatten() {
                     let path = entry.path();
                     if path.extension().and_then(|s| s.to_str()) == Some("parquet") {
@@ -104,9 +104,9 @@ impl CompoundDb {
         self.add_dataframe(df, key_col);
     }
 
-    /// Ajoute les lignes d'un DataFrame (un fichier parquet).
+    /// Adds the rows of a DataFrame (one parquet file).
     pub fn add_dataframe(&mut self, df: DataFrame, key_col: &str) {
-        // Sans colonne clé, l'ancienne version n'insérait aucune ligne : on fait pareil.
+        // Without a key column, the old version inserted no row: do the same.
         let key_series = match df.column(key_col) {
             Ok(s) => s.clone(),
             Err(_) => return,
@@ -115,12 +115,12 @@ impl CompoundDb {
         let start = match self.total_rows.checked_add(n_rows).and_then(|end| u32::try_from(end).ok()) {
             Some(_) => self.total_rows as u32,
             None => {
-                eprintln!("⚠ Base interne trop grande pour l'index (plus de 4 milliards de lignes) : fichier ignoré.");
+                eprintln!("⚠ Internal database too large for the index (more than 4 billion rows): file ignored.");
                 return;
             }
         };
 
-        // Colonnes du fichier, rangées selon la liste globale.
+        // Columns of the file, arranged according to the global list.
         let mut frame = Frame { columns: vec![None; self.columns.len()] };
         for series in df.get_columns() {
             if series.name() == key_col {
@@ -137,10 +137,10 @@ impl CompoundDb {
             frame.columns[id] = Some(series.clone());
         }
 
-        // Index : la dernière occurrence d'une clé écrase les précédentes (comme HashMap::insert avant).
+        // Index: the last occurrence of a key overwrites the previous ones (like HashMap::insert before).
         let mut insert = |key: &str, local_row: usize| {
             if key.is_empty() {
-                return; // l'ancienne version ignorait les lignes sans clé
+                return; // the old version ignored rows without a key
             }
             let global = start + local_row as u32;
             if key.len() == STANDARD_KEY_LEN {
@@ -152,17 +152,17 @@ impl CompoundDb {
             }
         };
         match key_series.str() {
-            // Cas normal : colonne texte, lecture rapide. None (nul) donne "", comme valeur_en_texte.
+            // Normal case: text column, fast read. None (null) gives "", like value_as_text.
             Ok(ca) => {
                 for (i, key) in ca.into_iter().enumerate() {
                     insert(key.unwrap_or(""), i);
                 }
             }
-            // Autre type : même conversion que pour les valeurs.
+            // Other type: same conversion as for the values.
             Err(_) => {
                 for i in 0..n_rows {
                     if let Ok(v) = key_series.get(i) {
-                        insert(&valeur_en_texte(v), i);
+                        insert(&value_as_text(v), i);
                     }
                 }
             }
@@ -173,7 +173,7 @@ impl CompoundDb {
         self.total_rows += n_rows;
     }
 
-    /// Aligne tous les fichiers sur la liste finale des colonnes et libère la mémoire en trop.
+    /// Aligns all files on the final column list and frees the extra memory.
     fn finish(&mut self) {
         let n = self.columns.len();
         for frame in &mut self.frames {
@@ -183,7 +183,7 @@ impl CompoundDb {
         self.index_other.shrink_to_fit();
     }
 
-    /// Nombre de composés distincts dans l'index.
+    /// Number of distinct compounds in the index.
     pub fn len(&self) -> usize {
         self.index_standard.len() + self.index_other.len()
     }
@@ -192,12 +192,12 @@ impl CompoundDb {
         self.len() == 0
     }
 
-    /// Numéro de colonne à passer à `value` (à calculer une fois, avant une boucle).
+    /// Column number to pass to `value` (compute it once, before a loop).
     pub fn column_id(&self, name: &str) -> Option<usize> {
         self.columns.iter().position(|c| c == name)
     }
 
-    /// Cherche un composé par son INCHIKEY.
+    /// Looks up a compound by its INCHIKEY.
     pub fn locate(&self, key: &str) -> Option<RowLocation> {
         let global = if key.len() == STANDARD_KEY_LEN {
             let mut k = [0u8; STANDARD_KEY_LEN];
@@ -206,24 +206,24 @@ impl CompoundDb {
         } else {
             *self.index_other.get(key)?
         };
-        // Fichier contenant cette ligne : le dernier dont la première ligne est <= global.
+        // File holding this row: the last one whose first row is <= global.
         let frame = self.frame_starts.partition_point(|&s| s <= global) - 1;
         Some(RowLocation { frame, row: (global - self.frame_starts[frame]) as usize })
     }
 
-    /// Valeur numérique exacte (f64) d'une colonne de nombres décimaux (EXACTMASS, AVERAGEMASS) ; None si la
-    /// colonne manque, n'est pas en f64, ou si la valeur est nulle. Utilisée par le cache RDKit, qui doit rendre
-    /// exactement le nombre calculé (sans passer par du texte).
+    /// Exact numeric value (f64) of a decimal number column (EXACTMASS, AVERAGEMASS); None if the
+    /// column is missing, is not f64, or if the value is null. Used by the RDKit cache, which must return
+    /// exactly the computed number (without going through text).
     pub fn value_f64(&self, loc: RowLocation, column_id: usize) -> Option<f64> {
         let series = self.frames.get(loc.frame)?.columns.get(column_id)?.as_ref()?;
         series.f64().ok()?.get(loc.row)
     }
 
-    /// Valeur d'une colonne pour un composé, en texte, comme l'ancien `row_dict.get(col)` :
-    /// `None` si la colonne n'existe pas dans le fichier du composé, `Some("")` si la valeur est nulle.
+    /// Value of a column for a compound, as text, like the old `row_dict.get(col)`:
+    /// `None` if the column does not exist in the compound's file, `Some("")` if the value is null.
     pub fn value(&self, loc: RowLocation, column_id: usize) -> Option<String> {
         let series = self.frames.get(loc.frame)?.columns.get(column_id)?.as_ref()?;
-        series.get(loc.row).ok().map(valeur_en_texte)
+        series.get(loc.row).ok().map(value_as_text)
     }
 }
 
@@ -233,9 +233,9 @@ mod tests {
     use super::*;
     use std::collections::HashMap as StdHashMap;
 
-    /// Copie EXACTE de l'ancienne fonction de loading_db.rs (avant le passage au format compact),
-    /// gardée ici comme référence : le nouveau format doit donner les mêmes réponses.
-    fn ancienne_lecture(filepath: &str, key_col: &str) -> StdHashMap<String, StdHashMap<String, String>> {
+    /// EXACT copy of the old function from loading_db.rs (before the switch to the compact format),
+    /// kept here as a reference: the new format must give the same answers.
+    fn old_read(filepath: &str, key_col: &str) -> StdHashMap<String, StdHashMap<String, String>> {
         let mut map = StdHashMap::new();
         if let Ok(mut file) = fs::File::open(filepath) {
             if let Ok(df) = ParquetReader::new(&mut file).finish() {
@@ -251,7 +251,7 @@ mod tests {
                                 AnyValue::String(s) => s.to_string(),
                                 AnyValue::StringOwned(s) => s.to_string(),
                                 AnyValue::Null => "".to_string(),
-                                // Seule différence voulue avec l'ancienne version : catégories sans guillemets
+                                // Only intended difference from the old version: categories without quotes
                                 _ => val.get_str().map(|s| s.to_string()).unwrap_or_else(|| val.to_string()),
                             };
                             if header == key_col {
@@ -269,36 +269,36 @@ mod tests {
         map
     }
 
-    /// Ancien chargement complet d'un dossier (même ordre de lecture que CompoundDb::load).
-    fn ancien_chargement(dir: &Path) -> StdHashMap<String, StdHashMap<String, String>> {
+    /// Old full loading of a folder (same reading order as CompoundDb::load).
+    fn old_load(dir: &Path) -> StdHashMap<String, StdHashMap<String, String>> {
         let mut all = StdHashMap::new();
         for entry in fs::read_dir(dir).unwrap().flatten() {
             let path = entry.path();
             if path.extension().and_then(|s| s.to_str()) == Some("parquet") {
-                all.extend(ancienne_lecture(&path.to_string_lossy(), "INCHIKEY"));
+                all.extend(old_read(&path.to_string_lossy(), "INCHIKEY"));
             }
         }
         all
     }
 
-    /// Vérifie que la nouvelle base répond exactement comme l'ancienne, pour toutes les clés et colonnes.
+    /// Checks that the new database answers exactly like the old one, for every key and column.
     pub fn compare(dir: &Path) -> usize {
-        let old = ancien_chargement(dir);
+        let old = old_load(dir);
         let db = CompoundDb::load(dir, "INCHIKEY");
-        assert_eq!(db.len(), old.len(), "nombre de composés différent");
+        assert_eq!(db.len(), old.len(), "different number of compounds");
         let mut all_cols: Vec<String> = old.values().flat_map(|r| r.keys().cloned()).collect();
         all_cols.sort();
         all_cols.dedup();
         all_cols.push("COLONNE_INEXISTANTE".to_string());
         let mut checked = 0;
         for (key, row) in &old {
-            let loc = db.locate(key).unwrap_or_else(|| panic!("clé absente : {key}"));
+            let loc = db.locate(key).unwrap_or_else(|| panic!("missing key: {key}"));
             for col in &all_cols {
                 if col == "INCHIKEY" {
-                    continue; // jamais demandée par le pipeline
+                    continue; // never requested by the pipeline
                 }
                 let new_val = db.column_id(col).and_then(|id| db.value(loc, id));
-                assert_eq!(new_val.as_deref(), row.get(col).map(|s| s.as_str()), "clé {key}, colonne {col}");
+                assert_eq!(new_val.as_deref(), row.get(col).map(|s| s.as_str()), "key {key}, column {col}");
                 checked += 1;
             }
         }
@@ -312,13 +312,13 @@ mod tests {
     }
 
     #[test]
-    fn meme_resultat_que_l_ancienne_version() {
+    fn same_result_as_old_version() {
         let dir = std::env::temp_dir().join(format!("fraghub_compound_db_test_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
 
-        // Fichier 1 : clé en double dans le fichier, clé nulle, clé vide, clé non standard,
-        // masse nulle et NaN, classe en catégorie.
+        // File 1: key duplicated in the file, null key, empty key, non-standard key,
+        // null and NaN mass, categorical class.
         let classes = Series::new("NPCLASS_PATHWAY", &[Some("Alkaloids"), None, Some("Terpenoids"), Some("Alkaloids"), Some("X"), Some("Y")])
             .cast(&DataType::Categorical(None, Default::default())).unwrap();
         let df1 = DataFrame::new(vec![
@@ -327,7 +327,7 @@ mod tests {
             Series::new("EXACTMASS", &[Some(190.120509056), None, Some(f64::NAN), Some(1.0), Some(2.0), Some(1e-7)]),
             classes,
         ]).unwrap();
-        // Fichier 2 : écrase une clé du fichier 1, colonne NAME absente, nouvelle colonne.
+        // File 2: overwrites a key of file 1, NAME column missing, new column.
         let df2 = DataFrame::new(vec![
             Series::new("NPCLASS_PATHWAY", &[Some("Polyketides"), Some("Fatty acids")]),
             Series::new("INCHIKEY", &[Some("CCCCCCCCCCCCCC-DDDDDDDDDD-N"), Some("EEEEEEEEEEEEEE-FFFFFFFFFF-N")]),
@@ -340,82 +340,82 @@ mod tests {
         let checked = compare(&dir);
         assert!(checked > 0);
 
-        // Quelques réponses attendues, écrites à la main.
+        // A few expected answers, written by hand.
         let db = CompoundDb::load(&dir, "INCHIKEY");
         assert_eq!(db.len(), 4);
         let a = db.locate("AAAAAAAAAAAAAA-BBBBBBBBBB-N").unwrap();
         assert_eq!(db.value(a, db.column_id("NAME").unwrap()).as_deref(), Some("doublon gagnant"));
         let c = db.locate("CCCCCCCCCCCCCC-DDDDDDDDDD-N").unwrap();
-        assert_eq!(db.value(c, db.column_id("NAME").unwrap()), None); // colonne absente du fichier 2
+        assert_eq!(db.value(c, db.column_id("NAME").unwrap()), None); // column missing from file 2
         assert_eq!(db.value(c, db.column_id("SMILES").unwrap()).as_deref(), Some("CCO"));
         assert!(db.locate("CLE-COURTE").is_some());
-        // Classe en catégorie (ligne du doublon gagnant) : texte sans guillemets
+        // Categorical class (row of the winning duplicate): text without quotes
         assert_eq!(db.value(a, db.column_id("NPCLASS_PATHWAY").unwrap()).as_deref(), Some("Terpenoids"));
 
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// Mémoire occupée par le processus (Linux uniquement), pour mesurer le gain.
-    fn memoire_mo() -> String {
+    /// Memory used by the process (Linux only), to measure the gain.
+    fn memory_mb() -> String {
         fs::read_to_string("/proc/self/status").ok()
             .and_then(|s| s.lines().find(|l| l.starts_with("VmRSS")).map(|l| l.to_string()))
-            .unwrap_or_else(|| "mesure indisponible".to_string())
+            .unwrap_or_else(|| "measurement unavailable".to_string())
     }
 
-    /// Même contrôle que `compare`, mais fichier par fichier, pour ne jamais avoir l'ancienne base
-    /// complète en mémoire (≈ 14 Go). Pour chaque fichier, dans l'ordre de lecture :
-    /// - les clés dont ce fichier est la dernière occurrence doivent donner exactement les mêmes valeurs ;
-    /// - les autres doivent être écrasées par un fichier lu plus tard (comme avec l'ancien `extend`).
-    fn compare_par_fichier(dir: &Path) -> (usize, usize) {
+    /// Same check as `compare`, but file by file, so as never to hold the whole old database
+    /// in memory (≈ 14 GB). For each file, in reading order:
+    /// - the keys for which this file is the last occurrence must give exactly the same values;
+    /// - the others must be overwritten by a file read later (as with the old `extend`).
+    fn compare_per_file(dir: &Path) -> (usize, usize) {
         let db = CompoundDb::load(dir, "INCHIKEY");
-        println!("Nouvelle base chargée : {} composés, {}", db.len(), memoire_mo());
+        println!("New database loaded: {} compounds, {}", db.len(), memory_mb());
         let mut cols = db.columns.clone();
         cols.push("COLONNE_INEXISTANTE".to_string());
-        let (mut gagnants, mut valeurs) = (0usize, 0usize);
+        let (mut winners, mut values) = (0usize, 0usize);
         let mut frame = 0usize;
         for entry in fs::read_dir(dir).unwrap().flatten() {
             let path = entry.path();
             if path.extension().and_then(|s| s.to_str()) != Some("parquet") {
                 continue;
             }
-            // Même règle que CompoundDb::add_file pour savoir si ce fichier a donné un "frame".
-            let lisible = fs::File::open(&path).ok()
+            // Same rule as CompoundDb::add_file to know whether this file gave a "frame".
+            let readable = fs::File::open(&path).ok()
                 .and_then(|mut f| ParquetReader::new(&mut f).finish().ok())
                 .map(|df| df.column("INCHIKEY").is_ok())
                 .unwrap_or(false);
-            let old = ancienne_lecture(&path.to_string_lossy(), "INCHIKEY");
-            if !lisible {
+            let old = old_read(&path.to_string_lossy(), "INCHIKEY");
+            if !readable {
                 assert!(old.is_empty());
                 continue;
             }
             for (key, row) in &old {
-                let loc = db.locate(key).unwrap_or_else(|| panic!("clé absente : {key}"));
+                let loc = db.locate(key).unwrap_or_else(|| panic!("missing key: {key}"));
                 if loc.frame == frame {
-                    gagnants += 1;
+                    winners += 1;
                     for col in &cols {
                         let new_val = db.column_id(col).and_then(|id| db.value(loc, id));
-                        assert_eq!(new_val.as_deref(), row.get(col).map(|s| s.as_str()), "clé {key}, colonne {col}");
-                        valeurs += 1;
+                        assert_eq!(new_val.as_deref(), row.get(col).map(|s| s.as_str()), "key {key}, column {col}");
+                        values += 1;
                     }
                 } else {
-                    assert!(loc.frame > frame, "clé {key} : un fichier plus ancien a gagné");
+                    assert!(loc.frame > frame, "key {key}: an older file won");
                 }
             }
-            println!("  {:?} : {} lignes contrôlées", path.file_name().unwrap(), old.len());
+            println!("  {:?}: {} rows checked", path.file_name().unwrap(), old.len());
             frame += 1;
         }
-        // Chaque composé de la nouvelle base a été retrouvé exactement une fois comme "gagnant".
-        assert_eq!(gagnants, db.len(), "nombre de composés différent");
-        (gagnants, valeurs)
+        // Each compound of the new database was found exactly once as the "winner".
+        assert_eq!(winners, db.len(), "different number of compounds");
+        (winners, values)
     }
 
-    /// Comparaison sur les vraies données :
+    /// Comparison on the real data:
     /// FRAGHUB_DB_DIR=.../datas/internal_databases.parquet cargo test --release -- --ignored --nocapture
     #[test]
     #[ignore]
-    fn meme_resultat_sur_les_vraies_donnees() {
-        let dir = std::env::var("FRAGHUB_DB_DIR").expect("définir FRAGHUB_DB_DIR");
-        let (composes, valeurs) = compare_par_fichier(Path::new(&dir));
-        println!("{composes} composés et {valeurs} valeurs comparés : tous identiques");
+    fn same_result_on_real_data() {
+        let dir = std::env::var("FRAGHUB_DB_DIR").expect("set FRAGHUB_DB_DIR");
+        let (compounds, values) = compare_per_file(Path::new(&dir));
+        println!("{compounds} compounds and {values} values compared: all identical");
     }
 }

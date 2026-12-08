@@ -1,10 +1,10 @@
-"""Recompile le back-end FragHub : moteur Rust (maturin) puis exécutable Python (PyInstaller).
+"""Rebuilds the FragHub back end: Rust engine (maturin) then Python executable (PyInstaller).
 
-Usage :  python build_backend.py            (Rust + PyInstaller)
-         python build_backend.py --rust-only (juste le module Rust, pour tester en dev)
-         python build_backend.py --dry-run   (affiche les commandes sans rien lancer)
+Usage:   python build_backend.py            (Rust + PyInstaller)
+         python build_backend.py --rust-only (just the Rust module, for testing in development)
+         python build_backend.py --dry-run   (shows the commands without running anything)
 
-Résultat : scripts/dist/FragHub_Backend/
+Result: scripts/dist/FragHub_Backend/
 """
 import subprocess
 import sys
@@ -12,30 +12,30 @@ import sys
 from build_utils import (BuildError, DRY_RUN, IS_WINDOWS, RDKIT_PREFIX, ROOT, RUST_DIR, SCRIPTS_DIR, VENV_DIR, ensure_venv,
                          main_wrapper, require_tool, run, step, venv_bin)
 
-# Commande d'installation de RDKit C++, rappelée si on ne le trouve pas
+# RDKit C++ install command, shown if it cannot be found
 _RDKIT_INSTALL = ("mamba create -p \"{0}\" -c conda-forge librdkit-dev=2026.09.1 libboost-headers=1.90.0"
-                  "\n  (micromamba s'utilise avec la même syntaxe ; voir la section 7 de la documentation)"
+                  "\n  (micromamba uses the same syntax; see section 7 of the documentation)"
                   .format(RDKIT_PREFIX))
 
 
 def rdkit_lib_dirs():
-    """Dossiers de RDKit C++ : (en-têtes, DLL ou .so). Erreur claire s'il n'est pas installé."""
+    """RDKit C++ folders: (headers, DLL or .so). Clear error if it is not installed."""
     base = RDKIT_PREFIX / "Library" if IS_WINDOWS else RDKIT_PREFIX
     include = base / "include" / "rdkit"
     libs = base / ("bin" if IS_WINDOWS else "lib")
     if not include.is_dir():
-        raise BuildError(f"RDKit C++ introuvable dans {RDKIT_PREFIX}.\n"
-                         f"Installez-le avec :\n  {_RDKIT_INSTALL}\n"
-                         "ou indiquez son emplacement avec la variable d'environnement RDKIT_PREFIX.")
+        raise BuildError(f"RDKit C++ not found in {RDKIT_PREFIX}.\n"
+                         f"Install it with:\n  {_RDKIT_INSTALL}\n"
+                         "or give its location with the RDKIT_PREFIX environment variable.")
     return include, libs
 
 
 def ensure_database():
-    """La base interne n'est plus dans le dépôt git : elle est téléchargée depuis Zenodo si elle manque
-    (scripts/internal_database.py). PyInstaller copie ensuite tout le dossier datas/ dans l'exécutable."""
-    step("Base interne de molécules (datas/internal_databases.parquet)")
+    """The internal database is no longer in the git repository: it is downloaded from Zenodo if it is missing
+    (scripts/internal_database.py). PyInstaller then copies the whole datas/ folder into the executable."""
+    step("Internal molecule database (datas/internal_databases.parquet)")
     if DRY_RUN:
-        print("  (dry-run) vérification de la base, téléchargement si elle est absente")
+        print("  (dry-run) checking the database, downloading it if it is missing")
         return
     sys.path.insert(0, str(SCRIPTS_DIR))
     import internal_database
@@ -43,76 +43,76 @@ def ensure_database():
         state = internal_database.ensure_internal_database(str(ROOT))
     except internal_database.InternalDatabaseError as e:
         raise BuildError(str(e))
-    print("  base interne : " + {"reference": "version de référence, déjà sur le disque",
-                                 "differente": "fichiers locaux différents de la référence, gardés tels quels",
-                                 "telechargee": "téléchargée"}[state])
+    print("  internal database: " + {"reference": "reference version, already on disk",
+                                 "differente": "local files different from the reference, kept as they are",
+                                 "telechargee": "downloaded"}[state])
 
 
 def build_rust():
-    step("Back-end 1/2 : moteur Rust (maturin develop --release)")
-    require_tool("cargo", "Installez Rust : https://rustup.rs")
+    step("Back end 1/2: Rust engine (maturin develop --release)")
+    require_tool("cargo", "Install Rust: https://rustup.rs")
     rdkit_lib_dirs()
     ensure_venv()
     maturin = venv_bin("maturin")
     cmd = [maturin, "develop", "--release"] if maturin.exists() else [venv_bin("python"), "-m", "maturin", "develop", "--release"]
-    # VIRTUAL_ENV : indique à maturin d'installer le module dans le .venv du projet
+    # VIRTUAL_ENV: tells maturin to install the module into the project .venv
     env = {"VIRTUAL_ENV": str(VENV_DIR), "RDKIT_PREFIX": str(RDKIT_PREFIX)}
     if sys.platform == "darwin":
-        # macOS : pas de "strip" après l'édition de liens. Avec les outils Apple récents (SDK 27),
-        # le strip par défaut de Cargo laisse la table des symboles mal alignée et macOS refuse de charger
-        # le module ("mis-aligned LINKEDIT string pool"). Sans effet sur le code compilé ni sur les résultats.
+        # macOS: no "strip" after linking. With recent Apple tools (SDK 27),
+        # Cargo's default strip leaves the symbol table misaligned and macOS refuses to load
+        # the module ("mis-aligned LINKEDIT string pool"). No effect on the compiled code or on the results.
         env["CARGO_PROFILE_RELEASE_STRIP"] = "false"
-    run(cmd, cwd=RUST_DIR, title="Compilation et installation de fraghub_rust dans .venv", env_extra=env)
+    run(cmd, cwd=RUST_DIR, title="Compiling and installing fraghub_rust into .venv", env_extra=env)
     if sys.platform == "darwin" and not DRY_RUN:
-        # Vérifie tout de suite que macOS accepte de charger le module (sinon l'erreur n'apparaîtrait qu'au lancement)
+        # Checks at once that macOS accepts to load the module (otherwise the error would only appear at launch)
         check = subprocess.run([str(venv_bin("python")), "-c", "import fraghub_rust"], capture_output=True, text=True)
         if check.returncode != 0:
-            raise BuildError("Le module Rust compilé ne se charge pas :\n" + check.stderr.strip()[-1500:])
+            raise BuildError("The compiled Rust module does not load:\n" + check.stderr.strip()[-1500:])
 
 
 def build_pyinstaller():
-    step("Back-end 2/2 : exécutable Python (PyInstaller)")
+    step("Back end 2/2: Python executable (PyInstaller)")
     ensure_venv()
     spec = SCRIPTS_DIR / "FragHub_Backend.spec"
     if not spec.exists():
-        raise BuildError(f"Fichier introuvable : {spec}")
+        raise BuildError(f"File not found: {spec}")
     _, rdkit_libs = rdkit_lib_dirs()
-    # Le .spec ajoute les DLL de RDKit C++ au PATH pour que PyInstaller les copie dans l'exécutable
+    # The .spec adds the RDKit C++ DLLs to PATH so that PyInstaller copies them into the executable
     run([venv_bin("python"), "-m", "PyInstaller", "-y", spec.name], cwd=SCRIPTS_DIR,
-        title="Création de scripts/dist/FragHub_Backend",
+        title="Building scripts/dist/FragHub_Backend",
         env_extra={"RDKIT_PREFIX": str(RDKIT_PREFIX)})
-    # Vérification : sans les DLL de RDKit, l'exécutable ne démarrerait pas sur une machine sans mamba
+    # Check: without the RDKit DLLs, the executable would not start on a machine without mamba
     internal = SCRIPTS_DIR / "dist" / "FragHub_Backend" / "_internal"
     if IS_WINDOWS and not DRY_RUN and not any(internal.glob("RDKitGraphMol*.dll")):
-        raise BuildError(f"Les DLL de RDKit C++ n'ont pas été copiées dans {internal} (cherchées dans {rdkit_libs}).")
+        raise BuildError(f"The RDKit C++ DLLs were not copied into {internal} (looked for in {rdkit_libs}).")
     if sys.platform == "darwin" and not DRY_RUN:
         check_macos_bundle(internal, rdkit_libs)
 
 
 def check_macos_bundle(internal, rdkit_libs):
-    """macOS : les bibliothèques de RDKit C++ doivent être copiées dans l'exécutable, et aucun binaire
-    ne doit encore pointer vers le dossier de RDKit C++ (sinon l'exécutable ne marcherait que sur cette machine)."""
+    """macOS: the RDKit C++ libraries must be copied into the executable, and no binary
+    may still point to the RDKit C++ folder (otherwise the executable would only work on this machine)."""
     if not any(internal.glob("libRDKitGraphMol*.dylib")):
-        raise BuildError(f"Les bibliothèques de RDKit C++ n'ont pas été copiées dans {internal} (cherchées dans {rdkit_libs}).")
+        raise BuildError(f"The RDKit C++ libraries were not copied into {internal} (looked for in {rdkit_libs}).")
     prefix = str(RDKIT_PREFIX)
     suspects = []
     for f in internal.rglob("*"):
         if f.is_symlink() or not f.is_file() or f.suffix not in (".so", ".dylib"):
             continue
-        # otool -l liste les chemins de chargement (LC_RPATH, LC_LOAD_DYLIB) d'un binaire Mach-O
+        # otool -l lists the load paths (LC_RPATH, LC_LOAD_DYLIB) of a Mach-O binary
         out = subprocess.run(["otool", "-l", str(f)], capture_output=True, text=True).stdout
         if prefix in out:
             suspects.append(f.relative_to(internal).as_posix())
     if suspects:
-        raise BuildError("Ces binaires de l'exécutable pointent encore vers " + prefix + " :\n  "
+        raise BuildError("These binaries of the executable still point to " + prefix + ":\n  "
                          + "\n  ".join(suspects[:10]))
-    print(f"  RDKit C++ bien embarqué, aucun chemin vers {prefix}")
+    print(f"  RDKit C++ properly bundled, no path to {prefix}")
 
 
 def build_backend():
-    """Recompile le back-end FragHub : Rust (maturin) puis PyInstaller.
+    """Rebuilds the FragHub back end: Rust (maturin) then PyInstaller.
 
-Usage :  python build_backend.py [--rust-only] [--dry-run]"""
+Usage:   python build_backend.py [--rust-only] [--dry-run]"""
     ensure_database()
     build_rust()
     if "--rust-only" not in sys.argv:

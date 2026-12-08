@@ -1,45 +1,45 @@
 // src/peaks_filters/filters.rs
 use std::collections::HashMap;
 
-/// Filtre obligatoire : enlève les pics inutilisables, c'est-à-dire
-/// - d'intensité négative, nulle, NaN ou infinie,
-/// - de m/z négatif, nul, NaN ou infini.
+/// Mandatory filter: removes unusable peaks, i.e. those
+/// - with a negative, zero, NaN or infinite intensity,
+/// - with a negative, zero, NaN or infinite m/z.
 ///
-/// Un m/z ou une intensité NaN fausse les tris (et depuis Rust 1.81 un tri dont la comparaison
-/// n'est pas cohérente peut faire planter le programme) ; une intensité infinie rend la
-/// normalisation fausse (inf / inf = NaN). Sur des données propres, rien n'est retiré.
+/// A NaN m/z or intensity breaks sorting (and since Rust 1.81 a sort whose comparison
+/// is not consistent can crash the program); an infinite intensity makes
+/// normalization wrong (inf / inf = NaN). On clean data, nothing is removed.
 ///
-/// Pour un développeur Python : En Rust, passer `mut peaks: Vec` transfère la "propriété" (Ownership)
-/// de la variable à cette fonction. La fonction a le droit de la modifier et doit la renvoyer.
+/// For a Python developer: in Rust, passing `mut peaks: Vec` transfers "ownership"
+/// of the variable to this function. The function may modify it and must return it.
 ///
 /// # Arguments
-/// * `peaks` (Vec<(f64, f64)>) : La liste des tuples `(m/z, intensité)` à filtrer.
+/// * `peaks` (Vec<(f64, f64)>) : The list of `(m/z, intensity)` tuples to filter.
 ///
 /// # Returns
-/// * `Vec<(f64, f64)>` : La liste de pics nettoyée.
+/// * `Vec<(f64, f64)>` : The cleaned peak list.
 pub fn remove_non_positive_peaks(mut peaks: Vec<(f64, f64)>) -> Vec<(f64, f64)> {
     peaks.retain(|&(mz, int)| mz.is_finite() && mz > 0.0 && int.is_finite() && int > 0.0);
     peaks
 }
 
-/// Point d'entrée principal pour filtrer un spectre selon les préférences de l'utilisateur.
+/// Main entry point to filter a spectrum according to the user's preferences.
 ///
-/// Pour un développeur Python : On reçoit un dictionnaire `parameters`.
-/// Le type `&HashMap<String, f64>` indique un emprunt "en lecture seule" (Borrowing).
-/// On ne peut pas modifier ce dictionnaire, mais on peut le lire librement.
+/// For a Python developer: a `parameters` dictionary is received.
+/// The type `&HashMap<String, f64>` means a "read-only" borrow (borrowing).
+/// This dictionary cannot be modified, but it can be read freely.
 ///
-/// L'utilisation de `Option<f64>` pour `precursormz` est le pendant Rust de `Optional[float]` 
-/// (peut être un float ou None).
+/// Using `Option<f64>` for `precursormz` is the Rust counterpart of `Optional[float]` 
+/// (can be a float or None).
 ///
 /// # Arguments
-/// * `peaks` (Vec<(f64, f64)>) : La liste de pics du spectre à traiter.
-/// * `precursormz` (Option<f64>) : La masse m/z du précurseur (optionnelle).
-/// * `charge` (u32) : Valeur absolue de la charge du précurseur, lue dans l'adduit (1 si inconnue).
-/// * `parameters` (&HashMap<String, f64>) : Le dictionnaire des paramètres définis par l'utilisateur.
-/// * `deletion_reason` (&mut Option<String>) : Pointeur mutable pour inscrire la raison si le spectre est rejeté.
+/// * `peaks` (Vec<(f64, f64)>) : The peak list of the spectrum to process.
+/// * `precursormz` (Option<f64>) : The precursor m/z mass (optional).
+/// * `charge` (u32) : Absolute value of the precursor charge, read from the adduct (1 if unknown).
+/// * `parameters` (&HashMap<String, f64>) : The dictionary of user-defined parameters.
+/// * `deletion_reason` (&mut Option<String>) : Mutable pointer to record the reason if the spectrum is rejected.
 ///
 /// # Returns
-/// * `Vec<(f64, f64)>` : La nouvelle liste de pics après tous les filtres (peut être vide si le spectre est rejeté).
+/// * `Vec<(f64, f64)>` : The new peak list after all filters (may be empty if the spectrum is rejected).
 pub fn apply_filters(
     mut peaks: Vec<(f64, f64)>,
     precursormz: Option<f64>,
@@ -48,22 +48,22 @@ pub fn apply_filters(
     deletion_reason: &mut Option<String>
 ) -> Vec<(f64, f64)> {
 
-    // Ordre des filtres :
-    //   1. ceux qui RETIRENT des pics (m/z > précurseur, hors plage m/z, réduction au top N),
-    //   2. puis ceux qui VÉRIFIENT le spectre final (nombre minimal de pics, pics intenses),
-    //   3. la normalisation d'intensité en dernier parmi les transformations,
-    // afin que les seuils et le maximum (= 1) s'appliquent au spectre réellement écrit.
+    // Filter order:
+    //   1. those that REMOVE peaks (m/z > precursor, outside the m/z range, reduction to the top N),
+    //   2. then those that CHECK the final spectrum (minimum number of peaks, high peaks),
+    //   3. intensity normalization last among the transformations,
+    // so that the thresholds and the maximum (= 1) apply to the spectrum actually written.
 
     // --- Step 1: Mandatory filter ---
     peaks = remove_non_positive_peaks(peaks);
-    // Plus aucun pic utilisable : motif générique « peaks list is empty » (sinon le filtre
-    // suivant inscrirait un motif faux, par exemple « pics au-dessus du précurseur »).
+    // No usable peak left: generic reason "peaks list is empty" (otherwise the next filter
+    // would record a wrong reason, for example "peaks above the precursor").
     if peaks.is_empty() { return peaks; }
 
     // --- Filter 1: Remove peaks above precursor m/z ---
     if parameters.get("remove_peak_above_precursormz").copied().unwrap_or(0.0) == 1.0 {
-        // `if let Some(pmz) = precursormz` vérifie que precursormz n'est pas None,
-        // et déballe sa valeur dans `pmz` si elle existe. (Pattern matching)
+        // `if let Some(pmz) = precursormz` checks that precursormz is not None,
+        // and unpacks its value into `pmz` if it exists. (Pattern matching)
         if let Some(pmz) = precursormz {
             peaks = super::remove_peak_above_precursormz::remove_peak_above_precursormz(peaks, pmz, charge, deletion_reason);
             if peaks.is_empty() { return peaks; }
@@ -84,18 +84,18 @@ pub fn apply_filters(
         peaks = super::reduce_peak_list::reduce_peak_list(peaks, max_peaks);
     }
 
-    // --- Filter 4: Check minimum required peak count (sur la liste finale) ---
-    // En Rust, pour lire une valeur d'un HashMap, on utilise `.get()`. Cela retourne un `Option<&f64>`.
-    // `.copied()` transforme le `Option<&f64>` en `Option<f64>`.
-    // `.unwrap_or(0.0)` extrait la valeur, ou retourne `0.0` si la clé n'existe pas. (Remplace le `.get(key, 0.0)` en Python).
+    // --- Filter 4: Check minimum required peak count (on the final list) ---
+    // In Rust, to read a value from a HashMap, `.get()` is used. It returns an `Option<&f64>`.
+    // `.copied()` turns the `Option<&f64>` into an `Option<f64>`.
+    // `.unwrap_or(0.0)` extracts the value, or returns `0.0` if the key does not exist. (Replaces Python's `.get(key, 0.0)`.)
     if parameters.get("check_minimum_peak_requiered").copied().unwrap_or(0.0) == 1.0 {
-        // `as usize` effectue un cast de `f64` en `usize` (entier positif).
+        // `as usize` casts `f64` to `usize` (positive integer).
         let n_peaks = parameters.get("check_minimum_peak_requiered_n_peaks").copied().unwrap_or(0.0) as usize;
         peaks = super::check_minimum_peak_requiered::check_minimum_peak_requiered(peaks, n_peaks, deletion_reason);
         if peaks.is_empty() { return peaks; }
     }
 
-    // --- Filter 5: Normalize peak intensity (après toute suppression de pics, le max vaut donc 1) ---
+    // --- Filter 5: Normalize peak intensity (after any peak removal, so the max is 1) ---
     if parameters.get("normalize_intensity").copied().unwrap_or(0.0) == 1.0 {
         peaks = super::normalize_intensity::normalize_intensity(peaks);
         if peaks.is_empty() { return peaks; }
@@ -122,7 +122,7 @@ mod tests {
 
     #[test]
     fn min_peak_count_is_checked_after_peak_removal() {
-        // 4 pics, dont 2 au-dessus du précurseur (100 + 5 Da) : il en reste 2 < 3 requis -> spectre rejeté.
+        // 4 peaks, 2 of them above the precursor (100 + 5 Da): 2 remain < 3 required -> spectrum rejected.
         let peaks = vec![(50.0, 10.0), (80.0, 20.0), (150.0, 30.0), (200.0, 40.0)];
         let p = params(&[
             ("check_minimum_peak_requiered", 1.0), ("check_minimum_peak_requiered_n_peaks", 3.0),
@@ -147,7 +147,7 @@ mod tests {
 
     #[test]
     fn max_intensity_is_one_after_all_filters() {
-        // Le pic le plus intense (m/z 300) est hors plage : après filtrage, le maximum doit quand même valoir 1.
+        // The most intense peak (m/z 300) is out of range: after filtering, the maximum must still be 1.
         let peaks = vec![(60.0, 10.0), (70.0, 40.0), (300.0, 100.0)];
         let p = params(&[
             ("normalize_intensity", 1.0),
@@ -159,7 +159,7 @@ mod tests {
     }
 
     #[test]
-    fn pics_inutilisables_retires() {
+    fn unusable_peaks_removed() {
         let peaks = vec![
             (f64::NAN, 10.0), (f64::INFINITY, 10.0), (-5.0, 10.0), (0.0, 10.0),
             (60.0, f64::NAN), (70.0, f64::INFINITY), (80.0, 0.0), (90.0, -1.0),
@@ -169,14 +169,14 @@ mod tests {
     }
 
     #[test]
-    fn spectre_propre_inchange_par_le_filtre_obligatoire() {
+    fn clean_spectrum_unchanged_by_mandatory_filter() {
         let peaks = vec![(50.5, 1.0), (60.25, 1e-9), (1999.9, 1e9)];
         assert_eq!(remove_non_positive_peaks(peaks.clone()), peaks);
     }
 
     #[test]
-    fn aucun_pic_utilisable_motif_generique() {
-        // Toutes les intensités nulles : le motif ne doit pas être celui du filtre « précurseur ».
+    fn no_usable_peak_generic_reason() {
+        // All intensities zero: the reason must not be the one of the "precursor" filter.
         let peaks = vec![(50.0, 0.0), (300.0, 0.0)];
         let p = params(&[("remove_peak_above_precursormz", 1.0)]);
         let mut reason = None;
@@ -185,8 +185,8 @@ mod tests {
     }
 
     #[test]
-    fn multicharge_fragments_gardes_dans_le_pipeline() {
-        // [M+2H]2+ à m/z 300 : les fragments à 450 et 550 sont gardés (limite 605), 700 est retiré.
+    fn multiply_charged_fragments_kept_in_pipeline() {
+        // [M+2H]2+ at m/z 300: the fragments at 450 and 550 are kept (limit 605), 700 is removed.
         let peaks = vec![(100.0, 10.0), (450.0, 50.0), (550.0, 100.0), (700.0, 5.0)];
         let p = params(&[("remove_peak_above_precursormz", 1.0)]);
         let mut reason = None;

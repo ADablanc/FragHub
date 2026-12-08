@@ -92,7 +92,7 @@
         </div>
       </v-card-text>
 
-      <!-- Affiché quand on a remonté le rapport pendant le traitement : revenir en bas et suivre à nouveau -->
+      <!-- Shown when the report was scrolled up during processing: go back to the bottom and follow again -->
       <v-btn
           v-if="tabReport === 'report' && !following"
           class="follow-latest-btn"
@@ -133,21 +133,21 @@ const logs = ref([])
 const currentPrefix = ref('Initializing...')
 const itemType = ref('items')
 const startTime = ref(Date.now())
-const now = ref(Date.now()) // NOUVEAU: Variable réactive pour forcer la mise à jour du chronomètre
+const now = ref(Date.now()) // NEW: reactive variable to force the timer update
 const isFinished = ref(false)
 const isStopping = ref(false)
 const finalMessage = ref('')
 
 const progressValue = ref(0)
 const totalItems = ref(0)
-// Octets écrits (étapes d'écriture des sorties), envoyés avec la progression ; null pour les autres tâches
+// Bytes written (output writing steps), sent with the progress; null for the other tasks
 const writtenBytes = ref(null)
 const htmlReportPath = ref(null)
 let taskFinishedLogged = false
-let currentTask = null // numéro de la tâche en cours, envoyé par le back-end
+let currentTask = null // number of the current task, sent by the back-end
 let timerHandle = null
 
-// --- Calculs Mathématiques ---
+// --- Calculations ---
 const progressPercent = computed(() => {
   if (totalItems.value <= 0) return 0
   return Math.min((progressValue.value / totalItems.value) * 100, 100)
@@ -160,13 +160,13 @@ const elapsedSec = computed(() => {
 
 const speedVal = computed(() => {
   if (progressValue.value === 0 || elapsedSec.value === 0) return "0.00"
-  // Si moins d'une seconde, on permet le calcul si c'est fini, sinon on limite les valeurs absurdes
+  // Under a second, allow the calculation if it is finished, otherwise limit absurd values
   if (elapsedSec.value < 0.1 && progressValue.value < totalItems.value) return "0.00"
   return (progressValue.value / elapsedSec.value).toFixed(2)
 })
 
-// Textes de la barre : quantité (« 350.2 of 2,048.0 MB », « 1200 of 5000 spectra | 1.42 GB written ») et vitesse
-// (« 120.4 MB/s », « 35.20 spectra/s »)
+// Bar texts: quantity ("350.2 of 2,048.0 MB", "1200 of 5000 spectra | 1.42 GB written") and speed
+// ("120.4 MB/s", "35.20 spectra/s")
 const barTexts = computed(() => progressTexts({
   current: progressValue.value,
   total: totalItems.value,
@@ -189,7 +189,7 @@ const formatTime = (s) => {
   const m = Math.floor((s % 3600) / 60).toString().padStart(2, '0')
   const sec = Math.floor(s % 60).toString().padStart(2, '0')
   
-  // Afficher les millisecondes si l'opération prend moins de 10 secondes
+  // Show milliseconds if the operation takes less than 10 seconds
   if (s > 0 && s < 10) {
     const ms = Math.floor((s % 1) * 1000).toString().padStart(3, '0')
     return `${h}:${m}:${sec}.${ms}`
@@ -198,9 +198,9 @@ const formatTime = (s) => {
   return `${h}:${m}:${sec}`
 }
 
-// Suivi du bas du rapport : on descend avec les nouvelles lignes seulement si on était déjà en bas. Dès qu'on
-// remonte (molette, barre de défilement), le rapport ne bouge plus ; revenir en bas (ou le bouton « Back to
-// latest ») relance le suivi.
+// Following the bottom of the report: scroll down with the new lines only if already at the bottom. As soon as the user
+// scrolls up (wheel, scroll bar), the report stops moving; going back to the bottom (or the "Back to
+// latest" button) resumes following.
 const NEAR_BOTTOM_PX = 40
 const following = ref(true)
 
@@ -213,8 +213,8 @@ const onReportScroll = () => {
   }
 }
 
-// Défilement immédiat (pas « smooth ») : un défilement animé passe par des positions intermédiaires, qui seraient
-// prises pour un défilement de l'utilisateur et couperaient le suivi
+// Immediate scrolling (not "smooth"): an animated scroll goes through intermediate positions, which would be
+// taken for a user scroll and would stop the following
 const scrollToBottom = async (force = false) => {
   await nextTick()
   const el = reportElement()
@@ -252,7 +252,7 @@ function checkTaskFinished() {
     taskFinishedLogged = true
     now.value = Date.now() // Capture exact finish time for blazing fast tasks
 
-    // On passe toutes les données séparément pour maintenir le design
+    // Pass all the data separately to keep the design
     logs.value.push({
       type: 'progress_finished',
       prefix: currentPrefix.value,
@@ -266,11 +266,11 @@ function checkTaskFinished() {
 onMounted(() => {
   startTime.value = Date.now()
   now.value = Date.now()
-  // Met à jour la variable réactive 'now' toutes les secondes pour actualiser le temps
+  // Updates the reactive variable 'now' every second to refresh the time
   timerHandle = setInterval(() => { now.value = Date.now() }, 1000)
 
-  // Démarre une nouvelle tâche : fige la précédente (encadré vert) si elle n'était pas terminée,
-  // puis remet la barre à zéro. `meta` = { task, total, prefix, item_type, started } envoyé par le back-end.
+  // Starts a new task: freezes the previous one (green box) if it was not finished,
+  // then resets the bar. `meta` = { task, total, prefix, item_type, started } sent by the back-end.
   const startTask = (meta) => {
     if (totalItems.value > 0 && !taskFinishedLogged) {
       progressValue.value = totalItems.value
@@ -287,9 +287,9 @@ onMounted(() => {
 
   socket.on('progress', (val) => {
     if (val !== null && typeof val === 'object') {
-      // Message ancien d'une tâche déjà dépassée : on l'ignore.
+      // Old message from a task already passed: ignored.
       if (currentTask !== null && val.task < currentTask) return
-      // Le message de début de tâche s'est perdu : on rattrape grâce aux infos jointes.
+      // The task start message was lost: catch up with the attached info.
       if (val.task !== currentTask) startTask(val)
       if (val.prefix) currentPrefix.value = val.prefix
       if (val.item_type) itemType.value = val.item_type
@@ -303,7 +303,7 @@ onMounted(() => {
 
   socket.on('total_items', (val) => {
     if (val !== null && typeof val === 'object') {
-      if (currentTask !== null && val.task <= currentTask) return // déjà démarrée via 'progress'
+      if (currentTask !== null && val.task <= currentTask) return // already started via 'progress'
       startTask(val)
     } else {
       startTask({ task: null, total: val })
@@ -330,7 +330,7 @@ onMounted(() => {
     isStopping.value = false
     
     if (htmlReportPath.value) {
-      // tabReport.value = 'html_report' // On ne bascule plus automatiquement
+      // tabReport.value = 'html_report' // No longer switches automatically
     }
   })
 })

@@ -36,8 +36,8 @@
 <script setup>
 import { computed } from 'vue'
 
-// `counts` et `rate` : textes déjà mis en forme (utils/progress_format.js), en MB / GB pour la lecture et
-// l'écriture des fichiers, en nombre d'éléments pour les autres étapes
+// `counts` and `rate`: already formatted texts (utils/progress_format.js), in MB / GB for reading and
+// writing files, in number of items for the other steps
 const props = defineProps({
   prefix: { type: String, required: true },
   progressPercent: { type: Number, required: true },
@@ -47,7 +47,7 @@ const props = defineProps({
   rate: { type: String, required: true }
 })
 
-// Supprime automatiquement les deux-points ":" et les espaces superflus à la fin du texte Python
+// Automatically removes the colon ":" and the extra spaces at the end of the Python text
 const cleanPrefix = computed(() => {
   return props.prefix.replace(/:\s*$/, '')
 })

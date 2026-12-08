@@ -1,31 +1,31 @@
 // src/rdkit_native/mod.rs
-//! Calcul RDKit directement en C++ (bibliothèques précompilées de conda-forge), sans Python.
+//! RDKit computation directly in C++ (prebuilt libraries from conda-forge), without Python.
 //!
-//! Pour un développeur Python : avant, Rust envoyait toutes les molécules à un script Python
-//! (`rdkit_worker.py`, supprimé depuis), qui les répartissait sur ~20 processus Python (multiprocessing).
-//! Ici, Rust appelle RDKit en C++ via une petite passerelle (shim.cc) qui reproduit EXACTEMENT les calculs
-//! de cet ancien script (sorties vérifiées identiques), et répartit le travail sur des threads (rayon) :
-//! un seul processus, pas de copie des molécules entre processus.
+//! For a Python developer: previously, Rust sent all molecules to a Python script
+//! (`rdkit_worker.py`, since removed), which spread them over ~20 Python processes (multiprocessing).
+//! Here, Rust calls RDKit in C++ through a small bridge (shim.cc) that reproduces EXACTLY the computations
+//! of that old script (outputs checked identical), and spreads the work over threads (rayon):
+//! a single process, no copying of molecules between processes.
 //!
-//! `run_parallel` renvoie le dictionnaire :
-//! clé "molécule|adduit|m/z" -> {INCHI, INCHIKEY, SMILES, FORMULA, EXACTMASS, AVERAGEMASS}
-//! (une clé est absente si le calcul correspondant a échoué).
+//! `run_parallel` returns the dictionary:
+//! key "molecule|adduct|m/z" -> {INCHI, INCHIKEY, SMILES, FORMULA, EXACTMASS, AVERAGEMASS}
+//! (a key is missing if the corresponding computation failed).
 //!
-//! Deux optimisations qui ne changent aucun résultat :
-//! - une molécule sans « . » (ou sans m/z lisible) donne le même résultat quels que soient l'adduit et le m/z
-//!   (ils ne servent qu'à choisir un fragment) : elle n'est calculée qu'une fois ;
-//! - répartition par FILE D'ATTENTE PARTAGÉE : chaque thread prend la molécule suivante dès qu'il est libre.
-//!   (Avant : `par_iter` de rayon, qui découpe la liste en gros blocs ; mesuré sur 189 752 molécules et
-//!   12 threads, des threads finissaient seuls leur bloc : 311 s au lieu des 201 s possibles.) Les molécules
-//!   les plus longues partent toujours en premier.
+//! Two optimizations that change no result:
+//! - a molecule without "." (or without a readable m/z) gives the same result whatever the adduct and the m/z
+//!   (they are only used to choose a fragment): it is computed only once;
+//! - distribution through a SHARED QUEUE: each thread takes the next molecule as soon as it is free.
+//!   (Before: rayon's `par_iter`, which splits the list into large blocks; measured on 189,752 molecules and
+//!   12 threads, some threads finished their block alone: 311 s instead of the possible 201 s.) The longest
+//!   molecules always go first.
 //!
-//! Cache RDKit (base interne) : une molécule de spectre donnée par une InChI qui est EXACTEMENT celle d'une ligne
-//! de la base marquée RDKIT_VERSION = version de RDKit utilisée ici n'est pas recalculée : on reprend INCHI,
-//! INCHIKEY, SMILES, FORMULA, EXACTMASS et AVERAGEMASS de cette ligne. Le résultat est identique au calcul :
-//! la marque n'est posée (scripts/build_dataset/renormalize_db.py) que sur les lignes dont le calcul complet de
-//! leur propre INCHI, sans m/z, redonne cette même INCHI et ces valeurs-là ; pour la même entrée, le calcul est
-//! déterministe. Seulement pour les molécules dont le résultat ne dépend pas de l'adduit ni du m/z (pas de
-//! mélange à dessaler). Désactivable : FRAGHUB_RDKIT_CACHE=0 (pour comparer).
+//! RDKit cache (internal database): a spectrum molecule given by an InChI that is EXACTLY the one of a database
+//! row marked RDKIT_VERSION = RDKit version used here is not recomputed: INCHI, INCHIKEY, SMILES, FORMULA,
+//! EXACTMASS and AVERAGEMASS are taken from that row. The result is identical to the computation:
+//! the mark is only set (scripts/build_dataset/renormalize_db.py) on rows whose full computation of
+//! their own INCHI, without m/z, gives back that same INCHI and those values; for the same input, the computation is
+//! deterministic. Only for molecules whose result depends neither on the adduct nor on the m/z (no
+//! mixture to desalt). Can be disabled: FRAGHUB_RDKIT_CACHE=0 (for comparison).
 
 use pyo3::prelude::*;
 use rayon::prelude::*;
@@ -75,7 +75,7 @@ mod ffi {
 
 static INIT: Once = Once::new();
 
-/// Équivalent de `str(x)` en Python pour un nombre décimal (mêmes chiffres, même notation).
+/// Equivalent of Python's `str(x)` for a float (same digits, same notation).
 pub fn py_float_str(x: f64) -> String {
     if x.is_nan() {
         return "nan".to_string();
@@ -83,8 +83,8 @@ pub fn py_float_str(x: f64) -> String {
     if x.is_infinite() {
         return if x > 0.0 { "inf".to_string() } else { "-inf".to_string() };
     }
-    // Rust ({:?}) et Python (repr) donnent tous deux le plus court nombre de chiffres qui relit
-    // exactement la même valeur. Python écrit en notation fixe si 1e-4 <= |x| < 1e16.
+    // Rust ({:?}) and Python (repr) both give the shortest number of digits that reads back
+    // exactly the same value. Python writes in fixed notation if 1e-4 <= |x| < 1e16.
     let a = x.abs();
     if x == 0.0 || (1e-4..1e16).contains(&a) {
         let s = format!("{:?}", x);
@@ -119,23 +119,23 @@ fn python_fixed(sci: &str) -> String {
     if neg { format!("-{out}") } else { out }
 }
 
-/// Même règle que `str.strip()` de Python pour les espaces.
+/// Same rule as Python's `str.strip()` for whitespace.
 fn py_strip(s: &str) -> &str {
     s.trim_matches(|c: char| c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c))
 }
 
-/// `float(precursormz_str)` en Python (FragHub fournit "" ou un nombre formaté par Rust).
+/// `float(precursormz_str)` in Python (FragHub provides "" or a number formatted by Rust).
 fn py_float(s: &str) -> Option<f64> {
     s.trim().parse::<f64>().ok()
 }
 
-/// Calcul d'une molécule (équivalent exact de l'ancien `rdkit_worker.process_single`) : (clé, valeur).
+/// Computes one molecule (exact equivalent of the old `rdkit_worker.process_single`): (key, value).
 pub fn process_single(clean_mol: &str, precursortype: &str, precursormz_str: &str) -> Vec<(&'static str, String)> {
     INIT.call_once(ffi::init_rdkit);
     let mz = py_float(precursormz_str);
     let ptype = py_strip(precursortype);
-    // Adduit pour le dessalage : paramètres lus dans adduct_to_convert.csv (formes FragHub) ; à défaut,
-    // le code C++ cherche dans sa propre table.
+    // Adduct for desalting: parameters read from adduct_to_convert.csv (FragHub forms); failing that,
+    // the C++ code looks in its own table.
     let (known, mult, delta, charge) = adduct_params(ptype).map_or((false, 0, 0.0, 0), |(n, d, z)| (true, n, d, z));
     let r = ffi::process_single(clean_mol, ptype, mz.unwrap_or(f64::NAN), mz.is_some(), known, mult, delta, charge);
     let mut out = Vec::with_capacity(6);
@@ -148,9 +148,9 @@ pub fn process_single(clean_mol: &str, precursortype: &str, precursormz_str: &st
     out
 }
 
-/// Comme `process_single`, avec un temps limite (en secondes) sur la recherche du tautomère canonique.
-/// None si le temps est dépassé : RDKit a arrêté l'énumération, le résultat n'est pas gardé.
-/// Sert seulement au mode diagnostic de la re-normalisation (FRAGHUB_RENORM_MAX_SECS).
+/// Like `process_single`, with a time limit (in seconds) on the canonical tautomer search.
+/// None if the time is exceeded: RDKit stopped the enumeration, the result is not kept.
+/// Only used by the diagnostic mode of the re-normalization (FRAGHUB_RENORM_MAX_SECS).
 pub fn process_single_limited(clean_mol: &str, precursortype: &str, precursormz_str: &str, max_secs: f64) -> Option<Vec<(&'static str, String)>> {
     INIT.call_once(ffi::init_rdkit);
     ffi::set_time_limit(max_secs);
@@ -160,8 +160,8 @@ pub fn process_single_limited(clean_mol: &str, precursortype: &str, precursormz_
     if timed_out { None } else { Some(out) }
 }
 
-/// (n molécules, différence de masse totale, charge) d'un adduit au format FragHub, d'après les tables
-/// chargées depuis adduct_to_convert.csv. None si l'adduit n'y est pas.
+/// (n molecules, total mass difference, charge) of an adduct in FragHub format, from the tables
+/// loaded from adduct_to_convert.csv. None if the adduct is not there.
 fn adduct_params(ptype: &str) -> Option<(i32, f64, i32)> {
     if ptype.is_empty() { return None; }
     let state = crate::global_state::STATE.read().ok()?;
@@ -170,9 +170,9 @@ fn adduct_params(ptype: &str) -> Option<(i32, f64, i32)> {
     Some((n as i32, delta, z as i32))
 }
 
-/// Masse exacte d'une molécule, même choix que l'ancienne version Python de
-/// `missing_precursormz_re_calculation` : l'InChI s'il contient "InChI=", sinon le SMILES s'il n'est pas vide.
-/// `None` si la molécule ne se lit pas (Python : MolFromInchi / MolFromSmiles renvoie None).
+/// Exact mass of a molecule, same choice as the old Python version of
+/// `missing_precursormz_re_calculation`: the InChI if it contains "InChI=", otherwise the SMILES if it is not empty.
+/// `None` if the molecule cannot be read (Python: MolFromInchi / MolFromSmiles returns None).
 pub fn exact_mass(inchi: &str, smiles: &str) -> Option<f64> {
     INIT.call_once(ffi::init_rdkit);
     let m = if !inchi.is_empty() && inchi.contains("InChI=") {
@@ -185,22 +185,22 @@ pub fn exact_mass(inchi: &str, smiles: &str) -> Option<f64> {
     if m.is_nan() { None } else { Some(m) }
 }
 
-/// Fonction de vérification appelable depuis Python : `fraghub_rust.native_exact_mass(inchi, smiles)`.
-/// Sert à comparer le C++ avec `Descriptors.ExactMolWt` de RDKit Python (voir scratch/).
+/// Check function callable from Python: `fraghub_rust.native_exact_mass(inchi, smiles)`.
+/// Used to compare the C++ with RDKit Python's `Descriptors.ExactMolWt` (see scratch/).
 #[pyfunction]
 pub fn native_exact_mass(inchi: &str, smiles: &str) -> Option<f64> {
     exact_mass(inchi, smiles)
 }
 
-/// Version de RDKit utilisée (ex. "2026.09.1").
+/// RDKit version in use (e.g. "2026.09.1").
 pub fn rdkit_version() -> String {
     ffi::rdkit_version()
 }
 
-/// Colonne de la base qui marque les lignes reprises telles quelles par le cache RDKit.
+/// Database column that marks the rows reused as-is by the RDKit cache.
 pub const RDKIT_VERSION_COLUMN: &str = "RDKIT_VERSION";
 
-/// Cache RDKit : résultats déjà calculés dans la base interne (voir en tête de fichier).
+/// RDKit cache: results already computed in the internal database (see the top of the file).
 pub struct DbCache<'a> {
     db: &'a crate::compound_db::CompoundDb,
     version: String,
@@ -213,8 +213,8 @@ pub struct DbCache<'a> {
 }
 
 impl<'a> DbCache<'a> {
-    /// None si le cache est désactivé (FRAGHUB_RDKIT_CACHE=0) ou si la base n'a pas les colonnes nécessaires
-    /// (base sans marque RDKIT_VERSION : tout est calculé, comme avant).
+    /// None if the cache is disabled (FRAGHUB_RDKIT_CACHE=0) or if the database lacks the required columns
+    /// (database without the RDKIT_VERSION mark: everything is computed, as before).
     pub fn new(db: &'a crate::compound_db::CompoundDb) -> Option<Self> {
         if std::env::var("FRAGHUB_RDKIT_CACHE").map_or(false, |v| v.trim() == "0") {
             return None;
@@ -234,9 +234,9 @@ impl<'a> DbCache<'a> {
         })
     }
 
-    /// Résultat de la base pour cette molécule (même forme que `process_single`), ou None : pas une InChI, pas
-    /// dans la base, ligne non marquée pour cette version de RDKit, InChI de la ligne différente (au caractère
-    /// près), ou valeur manquante.
+    /// Database result for this molecule (same form as `process_single`), or None: not an InChI, not
+    /// in the database, row not marked for this RDKit version, row InChI different (down to the
+    /// character), or missing value.
     pub fn get(&self, mol: &str) -> Option<Vec<(&'static str, String)>> {
         if !mol.starts_with("InChI=") {
             return None;
@@ -264,21 +264,21 @@ impl<'a> DbCache<'a> {
     }
 }
 
-/// Le résultat dépend-il de l'adduit et du m/z ? Seulement pour une molécule à plusieurs composants avec un m/z
-/// lisible : c'est la seule branche de process_single qui les utilise (dessalage).
+/// Does the result depend on the adduct and the m/z? Only for a multi-component molecule with a readable
+/// m/z: it is the only branch of process_single that uses them (desalting).
 fn depends_on_precursor(clean_mol: &str, precursormz_str: &str) -> bool {
     has_several_components(clean_mol) && py_float(precursormz_str).is_some()
 }
 
-/// Molécule à plusieurs composants : SMILES ou InChI avec un « . », ou InChI dont la couche formule commence par
-/// un multiplicateur. L'InChI écrit les composants de même formule sous une seule formule précédée de leur nombre
-/// (`InChI=1S/2C42H80NO10P/c…;…` pour deux isomères) : il n'y a alors aucun point. Avant, ces mélanges étaient
-/// calculés une seule fois, avec le m/z du premier spectre rencontré (ordre variable d'un lancement à l'autre).
+/// Multi-component molecule: SMILES or InChI with a ".", or InChI whose formula layer starts with
+/// a multiplier. InChI writes components with the same formula as a single formula preceded by their count
+/// (`InChI=1S/2C42H80NO10P/c…;…` for two isomers): there is then no dot. Previously, these mixtures were
+/// computed only once, with the m/z of the first spectrum met (order varying from one run to the next).
 fn has_several_components(clean_mol: &str) -> bool {
     if clean_mol.contains('.') {
         return true;
     }
-    // Même règle que le C++ (process_single) pour reconnaître un InChI : « InChI= » n'importe où
+    // Same rule as the C++ (process_single) to recognize an InChI: "InChI=" anywhere
     match clean_mol.find("InChI=") {
         Some(start) => clean_mol[start..]
             .split('/')
@@ -289,10 +289,10 @@ fn has_several_components(clean_mol: &str) -> bool {
     }
 }
 
-/// Calcule toutes les molécules et renvoie le dictionnaire (voir en tête de fichier).
-/// La barre de progression avance en nombre de molécules d'entrée (comme avant).
-/// Si `progress_callback` lève une exception (bouton stop), le calcul s'arrête et l'erreur est renvoyée.
-/// `db` : base interne pour le cache RDKit (None = tout est calculé).
+/// Computes all the molecules and returns the dictionary (see the top of the file).
+/// The progress bar advances in number of input molecules (as before).
+/// If `progress_callback` raises an exception (stop button), the computation stops and the error is returned.
+/// `db`: internal database for the RDKit cache (None = everything is computed).
 pub fn run_parallel(
     py: Python,
     mols_list: Vec<(String, String, String)>,
@@ -313,7 +313,7 @@ pub fn run_parallel(
         mols_list,
         lookup,
         |done| {
-            crate::stop::check()?; // arrêt demandé (stop.rs)
+            crate::stop::check()?; // stop requested (stop.rs)
             match &progress_callback {
                 Some(cb) => cb.call1(py, (done,)).map(|_| ()),
                 None => Ok(()),
@@ -325,16 +325,16 @@ pub fn run_parallel(
         cb.call1(py, (total,))?;
     }
     if db_cache.is_some() {
-        println!("RDKit : {} molécules sur {} reprises de la base interne (cache RDKit {})",
+        println!("RDKit: {} molecules out of {} taken from the internal database (RDKit cache {})",
             from_db.load(Ordering::Relaxed), units.load(Ordering::Relaxed), rdkit_version());
     }
     Ok(cache)
 }
 
-/// Cœur du calcul, sans Python : `tick(n)` est appelé régulièrement avec le nombre de molécules
-/// d'entrée traitées (une erreur arrête le calcul) ; `wait()` fait patienter entre deux appels.
-/// `lookup(m)` : résultat déjà connu (cache RDKit de la base), essayé seulement pour une molécule dont le résultat
-/// ne dépend ni de l'adduit ni du m/z ; None = calcul.
+/// Core of the computation, without Python: `tick(n)` is called regularly with the number of input
+/// molecules processed (an error stops the computation); `wait()` waits between two calls.
+/// `lookup(m)`: result already known (database RDKit cache), tried only for a molecule whose result
+/// depends neither on the adduct nor on the m/z; None = compute.
 fn compute_cache<E>(
     mols_list: Vec<(String, String, String)>,
     lookup: impl Fn(&str) -> Option<Vec<(&'static str, String)>> + Sync,
@@ -343,7 +343,7 @@ fn compute_cache<E>(
 ) -> Result<HashMap<String, HashMap<String, String>>, E> {
     INIT.call_once(ffi::init_rdkit);
 
-    // Unités de calcul : une par molécule, sauf quand l'adduit et le m/z comptent (mélanges de fragments)
+    // Computation units: one per molecule, except when the adduct and the m/z matter (fragment mixtures)
     let mut unit_index: HashMap<(&str, &str, &str), usize> = HashMap::new();
     let mut units: Vec<(&str, &str, &str)> = Vec::new();
     let mut weights: Vec<usize> = Vec::new();
@@ -360,13 +360,13 @@ fn compute_cache<E>(
     }
     drop(unit_index);
 
-    // Les plus longues d'abord (approximation de la difficulté), ordre stable sinon
+    // Longest first (approximation of the difficulty), stable order otherwise
     let mut order: Vec<usize> = (0..units.len()).collect();
     order.sort_by(|&a, &b| units[b].0.len().cmp(&units[a].0.len()));
 
     let done = AtomicUsize::new(0);
     let cancel = AtomicBool::new(false);
-    // Mesure facultative (FRAGHUB_RDKIT_TIMING=<dossier>) : début et durée de chaque molécule, sans effet sur les résultats
+    // Optional measurement (FRAGHUB_RDKIT_TIMING=<folder>): start and duration of each molecule, no effect on the results
     let timing_dir = std::env::var("FRAGHUB_RDKIT_TIMING").ok().filter(|d| !d.trim().is_empty());
     let t0 = Instant::now();
     let mut results: Vec<Option<Vec<(&'static str, String)>>> = Vec::new();
@@ -374,8 +374,8 @@ fn compute_cache<E>(
 
     std::thread::scope(|scope| {
         let worker = scope.spawn(|| {
-            // File d'attente partagée : `next` est le rang de la prochaine molécule à calculer dans `order`.
-            // Un travailleur par thread de rayon ; chacun prend la suivante dès qu'il a fini la sienne.
+            // Shared queue: `next` is the rank of the next molecule to compute in `order`.
+            // One worker per rayon thread; each takes the next one as soon as it has finished its own.
             let next = AtomicUsize::new(0);
             let workers = rayon::current_num_threads().max(1);
             let computed: Vec<(usize, Vec<(&'static str, String)>, Timing)> = (0..workers)
@@ -405,16 +405,16 @@ fn compute_cache<E>(
             }
             by_unit
         });
-        // Ce thread-ci (qui a le droit d'appeler Python) fait avancer la barre
+        // This thread (which is allowed to call Python) advances the bar
         let mut last = usize::MAX;
         while !worker.is_finished() {
             wait();
             let d = done.load(Ordering::Relaxed);
-            // Appel aussi sans progrès quand l'arrêt est demandé (une molécule longue ne le retarde plus)
+            // Also called without progress when a stop is requested (a long molecule no longer delays it)
             if (d != last || crate::stop::requested()) && tick_error.is_none() {
                 last = d;
                 if let Err(e) = tick(d) {
-                    cancel.store(true, Ordering::Relaxed); // bouton stop : on arrête le calcul
+                    cancel.store(true, Ordering::Relaxed); // stop button: stop the computation
                     tick_error = Some(e);
                 }
             }
@@ -428,7 +428,7 @@ fn compute_cache<E>(
         return Err(e);
     }
 
-    // Même dictionnaire que la version Python : clé "molécule|adduit|m/z"
+    // Same dictionary as the Python version: key "molecule|adduct|m/z"
     let mut cache = HashMap::with_capacity(mols_list.len());
     for ((m, pt, mz), id) in mols_list.iter().zip(unit_of) {
         let transforms: HashMap<String, String> = results[id]
@@ -440,7 +440,7 @@ fn compute_cache<E>(
     Ok(cache)
 }
 
-/// Mesure d'une molécule : thread rayon, début et durée (depuis le début du calcul).
+/// Measurement of one molecule: rayon thread, start and duration (since the start of the computation).
 struct Timing {
     thread: usize,
     start: Duration,
@@ -449,9 +449,9 @@ struct Timing {
 
 static TIMING_PASS: AtomicUsize = AtomicUsize::new(0);
 
-/// Écrit `<dossier>/rdkit_timing_<date>_passN.tsv` : une ligne par molécule calculée, par ordre de début.
-/// Colonnes : rang dans l'ordre de traitement, thread, début (s), durée (s), nombre de spectres qui
-/// utilisent ce résultat, longueur du texte, molécule. Une erreur d'écriture est signalée sans arrêter FragHub.
+/// Writes `<folder>/rdkit_timing_<date>_passN.tsv`: one row per computed molecule, in start order.
+/// Columns: rank in the processing order, thread, start (s), duration (s), number of spectra that
+/// use this result, text length, molecule. A write error is reported without stopping FragHub.
 fn write_timing(dir: &str, order: &[usize], units: &[(&str, &str, &str)], weights: &[usize],
                 computed: &[(usize, Vec<(&'static str, String)>, Timing)]) {
     use std::io::Write;
@@ -478,7 +478,7 @@ fn write_timing(dir: &str, order: &[usize], units: &[(&str, &str, &str)], weight
     };
     match write() {
         Ok(()) => println!("[RDKIT_TIMING] {}", path.display()),
-        Err(e) => eprintln!("[RDKIT_TIMING] écriture impossible ({}) : {e}", path.display()),
+        Err(e) => eprintln!("[RDKIT_TIMING] cannot write ({}): {e}", path.display()),
     }
 }
 
@@ -487,7 +487,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ecriture_des_nombres_comme_python() {
+    fn numbers_written_like_python() {
         for (x, py) in [(12.0, "12.0"), (190.120509056, "190.120509056"), (0.0, "0.0"), (-0.0, "-0.0"),
                         (1e-5, "1e-05"), (1e16, "1e+16"), (1.5e-7, "1.5e-07"), (123456789012345.6, "123456789012345.6"),
                         (0.0001, "0.0001"), (591.1719292839999, "591.1719292839999"), (f64::NAN, "nan")] {
@@ -496,12 +496,12 @@ mod tests {
     }
 
     #[test]
-    fn adduit_et_mz_ne_comptent_que_pour_les_melanges_lisibles() {
+    fn adduct_and_mz_only_matter_for_readable_mixtures() {
         assert!(!depends_on_precursor("CCO", "100.0000"));
         assert!(!depends_on_precursor("CCO.Cl", ""));
         assert!(depends_on_precursor("CCO.Cl", "100.0000"));
-        assert!(depends_on_precursor("CCO.Cl", "NaN")); // float("NaN") réussit en Python
-        // InChI : composants séparés par un point dans la formule, ou de même formule (multiplicateur)
+        assert!(depends_on_precursor("CCO.Cl", "NaN")); // float("NaN") succeeds in Python
+        // InChI: components separated by a dot in the formula, or with the same formula (multiplier)
         assert!(depends_on_precursor("InChI=1S/C20H24N2O2.H2O4S/c1/h1", "100.0"));
         assert!(depends_on_precursor("InChI=1S/2C42H80NO10P/c1-2;1-3/h1;1", "788.54"));
         assert!(!depends_on_precursor("InChI=1S/2C42H80NO10P/c1-2;1-3/h1;1", ""));
@@ -511,16 +511,16 @@ mod tests {
     }
 
     #[test]
-    fn melange_inchi_de_meme_formule_calcule_avec_son_mz() {
-        // Éthanol + diméthyléther : même formule, l'InChI du mélange s'écrit « 2C2H6O » sans point
+    fn inchi_mixture_with_same_formula_computed_with_its_mz() {
+        // Ethanol + dimethyl ether: same formula, the InChI of the mixture is written "2C2H6O" without a dot
         let inchi = process_single("CCO.COC", "", "").into_iter().find(|(k, _)| *k == "INCHI").unwrap().1;
         assert!(inchi.starts_with("InChI=1S/2C2H6O/") && !inchi.contains('.'), "{inchi}");
-        // Avec un m/z, RDKit dessale : le résultat dépend du m/z, il ne doit pas être partagé entre spectres
+        // With an m/z, RDKit desalts: the result depends on the m/z, it must not be shared between spectra
         let formula = |mz: &str| process_single(&inchi, "[M+H]+", mz).into_iter().find(|(k, _)| *k == "FORMULA").unwrap().1;
         assert_eq!(formula("47.0491"), "C2H6O");
         assert_eq!(formula(""), "C4H12O2");
         assert!(depends_on_precursor(&inchi, "47.0491"));
-        // Deux spectres de ce mélange, l'un avec m/z, l'autre sans : deux calculs, chacun son résultat
+        // Two spectra of this mixture, one with m/z, the other without: two computations, each with its own result
         let mols = vec![
             (inchi.clone(), "[M+H]+".to_string(), "".to_string()),
             (inchi.clone(), "[M+H]+".to_string(), "47.0491".to_string()),
@@ -531,7 +531,7 @@ mod tests {
     }
 
     #[test]
-    fn calcul_unique_meme_resultat_que_le_calcul_par_entree() {
+    fn single_computation_same_result_as_per_input_computation() {
         let mols = vec![
             ("CCO".to_string(), "[M+H]+".to_string(), "47.0491".to_string()),
             ("CCO".to_string(), "[M+Na]+".to_string(), "69.0311".to_string()),
@@ -544,36 +544,36 @@ mod tests {
         let cache = compute_cache(mols.clone(), |_| None, |_| Ok::<(), ()>(()), || std::thread::sleep(Duration::from_millis(5))).unwrap();
         assert_eq!(cache.len(), mols.len());
         for (m, pt, mz) in &mols {
-            let attendu: HashMap<String, String> =
+            let expected: HashMap<String, String> =
                 process_single(m, pt, mz).into_iter().map(|(k, v)| (k.to_string(), v)).collect();
-            assert_eq!(cache[&format!("{m}|{pt}|{mz}")], attendu, "{m} {pt} {mz}");
+            assert_eq!(cache[&format!("{m}|{pt}|{mz}")], expected, "{m} {pt} {mz}");
         }
         assert!(cache["pas une molécule||"].is_empty());
     }
 
     #[test]
-    fn masse_exacte() {
-        // Éthanol C2H6O : 46.041864814 (RDKit)
+    fn exact_mass_computation() {
+        // Ethanol C2H6O: 46.041864814 (RDKit)
         let m = exact_mass("", "CCO").unwrap();
         assert!((m - 46.041864814).abs() < 1e-6, "{m}");
         assert_eq!(exact_mass("InChI=1S/C2H6O/c1-2-3/h3H,2H2,1H3", "").unwrap(), m);
-        assert_eq!(exact_mass("1S/C2H6O/c1-2-3", "CCO").unwrap(), m); // InChI sans préfixe : le SMILES est utilisé
+        assert_eq!(exact_mass("1S/C2H6O/c1-2-3", "CCO").unwrap(), m); // InChI without prefix: the SMILES is used
         assert_eq!(exact_mass("", "pas une molécule"), None);
-        assert_eq!(exact_mass("InChI=1S/n'importe quoi", "CCO"), None); // comme Python : pas de repli sur le SMILES
+        assert_eq!(exact_mass("InChI=1S/n'importe quoi", "CCO"), None); // like Python: no fallback to the SMILES
         assert_eq!(exact_mass("", ""), None);
     }
 
     #[test]
-    fn mesure_ecrite_si_demandee_sans_changer_les_resultats() {
+    fn timing_written_when_requested_without_changing_results() {
         let dir = std::env::temp_dir().join(format!("fraghub_timing_test_{}", std::process::id()));
         let mols: Vec<_> = ["CCO", "c1ccccc1O", "CC(=O)Nc1ccc(O)cc1"].iter()
             .map(|m| (m.to_string(), String::new(), String::new())).collect();
-        let sans = compute_cache(mols.clone(), |_| None, |_| Ok::<(), ()>(()), || std::thread::sleep(Duration::from_millis(2))).unwrap();
+        let without = compute_cache(mols.clone(), |_| None, |_| Ok::<(), ()>(()), || std::thread::sleep(Duration::from_millis(2))).unwrap();
         std::env::set_var("FRAGHUB_RDKIT_TIMING", &dir);
-        let avec = compute_cache(mols, |_| None, |_| Ok::<(), ()>(()), || std::thread::sleep(Duration::from_millis(2))).unwrap();
+        let with = compute_cache(mols, |_| None, |_| Ok::<(), ()>(()), || std::thread::sleep(Duration::from_millis(2))).unwrap();
         std::env::remove_var("FRAGHUB_RDKIT_TIMING");
-        assert_eq!(sans, avec);
-        // Un fichier avec l'en-tête et une ligne par molécule (d'autres tests peuvent en écrire en parallèle)
+        assert_eq!(without, with);
+        // A file with the header and one row per molecule (other tests may write some in parallel)
         let ok = std::fs::read_dir(&dir).unwrap().any(|e| {
             let t = std::fs::read_to_string(e.unwrap().path()).unwrap();
             t.lines().nth(1) == Some("rang\tthread\tdebut_s\tduree_s\tpoids\tlongueur\tmolecule")
@@ -584,14 +584,14 @@ mod tests {
     }
 
     #[test]
-    fn arret_demande_pendant_le_calcul() {
+    fn stop_requested_during_computation() {
         let mols: Vec<_> = (0..2000).map(|i| (format!("C{}O", "C".repeat(i % 40)), String::new(), String::new())).collect();
         let r = compute_cache(mols, |_| None, |_| Err::<(), &str>("stop"), || std::thread::sleep(Duration::from_millis(1)));
         assert_eq!(r.unwrap_err(), "stop");
     }
 
-    /// Petite base passée par la re-normalisation (donc marquée comme la vraie), chargée comme dans FragHub.
-    fn base_marquee(inchis: &[&str]) -> crate::compound_db::CompoundDb {
+    /// Small database passed through the re-normalization (so marked like the real one), loaded as in FragHub.
+    fn marked_database(inchis: &[&str]) -> crate::compound_db::CompoundDb {
         use polars::prelude::*;
         let n = inchis.len();
         let df = DataFrame::new(vec![
@@ -610,45 +610,45 @@ mod tests {
     }
 
     #[test]
-    fn cache_rdkit_meme_resultat_que_le_calcul() {
-        // InChI standard calculées par RDKit (L-ornithine, stéroïde, iminol -> amide, éthanol)
-        let entrees: Vec<String> = ["NCCC[C@H](N)C(=O)O", "C[C@]12CC[C@H]3[C@@H](CCC4=CC(=O)CC[C@]43C)[C@@H]1CC[C@@H]2O",
+    fn rdkit_cache_same_result_as_computation() {
+        // Standard InChIs computed by RDKit (L-ornithine, steroid, iminol -> amide, ethanol)
+        let inputs: Vec<String> = ["NCCC[C@H](N)C(=O)O", "C[C@]12CC[C@H]3[C@@H](CCC4=CC(=O)CC[C@]43C)[C@@H]1CC[C@@H]2O",
                                     "CC(O)=NCC(=O)O", "CCO"]
             .iter().map(|s| get(&process_single(s, "", ""), "INCHI").to_string()).collect();
-        // Acétate (InChI chargée) : neutralisé par le calcul, l'InChI change -> ligne non marquée, jamais reprise
+        // Acetate (charged InChI): neutralized by the computation, the InChI changes -> row not marked, never reused
         let acetate = "InChI=1S/C2H4O2/c1-2(3)4/h1H3,(H,3,4)/p-1";
-        let mut toutes: Vec<&str> = entrees.iter().map(|s| s.as_str()).collect();
-        toutes.push(acetate);
-        let db = base_marquee(&toutes);
+        let mut all: Vec<&str> = inputs.iter().map(|s| s.as_str()).collect();
+        all.push(acetate);
+        let db = marked_database(&all);
         let cache = DbCache::with_version(&db, rdkit_version()).unwrap();
-        for m in &entrees {
-            // Exactement ce que donne le calcul, quels que soient l'adduit et le m/z
+        for m in &inputs {
+            // Exactly what the computation gives, whatever the adduct and the m/z
             assert_eq!(cache.get(m), Some(process_single(m, "[M+H]+", "100.0")), "{m}");
         }
         assert_eq!(cache.get(acetate), None);
-        assert_eq!(cache.get("CCO"), None);                                   // pas une InChI
-        assert_eq!(cache.get("InChI=1S/C3H8O/c1-2-3-4/h4H,2-3H2,1H3"), None); // propanol : pas dans la base
-        // Autre version de RDKit : rien n'est repris
-        assert_eq!(DbCache::with_version(&db, "1900.01.1".into()).unwrap().get(&entrees[0]), None);
-        // Base sans marque (ancienne base) : pas de cache
-        let mut ancienne = crate::compound_db::CompoundDb::default();
+        assert_eq!(cache.get("CCO"), None);                                   // not an InChI
+        assert_eq!(cache.get("InChI=1S/C3H8O/c1-2-3-4/h4H,2-3H2,1H3"), None); // propanol: not in the database
+        // Other RDKit version: nothing is reused
+        assert_eq!(DbCache::with_version(&db, "1900.01.1".into()).unwrap().get(&inputs[0]), None);
+        // Database without the mark (old database): no cache
+        let mut old_db = crate::compound_db::CompoundDb::default();
         {
             use polars::prelude::*;
-            ancienne.add_dataframe(DataFrame::new(vec![
-                Series::new("INCHIKEY", &["A"]), Series::new("INCHI", &[entrees[0].as_str()])]).unwrap(), "INCHIKEY");
+            old_db.add_dataframe(DataFrame::new(vec![
+                Series::new("INCHIKEY", &["A"]), Series::new("INCHI", &[inputs[0].as_str()])]).unwrap(), "INCHIKEY");
         }
-        assert!(DbCache::with_version(&ancienne, rdkit_version()).is_none());
+        assert!(DbCache::with_version(&old_db, rdkit_version()).is_none());
 
-        // Calcul complet avec et sans cache : dictionnaires identiques (dont un sel, toujours calculé)
-        let mut mols: Vec<(String, String, String)> = entrees.iter().map(|m| (m.clone(), "[M+H]+".to_string(), "150.0".to_string())).collect();
+        // Full computation with and without cache: identical dictionaries (including a salt, always computed)
+        let mut mols: Vec<(String, String, String)> = inputs.iter().map(|m| (m.clone(), "[M+H]+".to_string(), "150.0".to_string())).collect();
         mols.push((acetate.to_string(), "".to_string(), "".to_string()));
         mols.push(("InChI=1S/C5H14N4.H2O4S/c6-3-1-2-4-9-5(7)8;1-5(2,3)4/h1-4,6H2,(H4,7,8,9);(H2,1,2,3,4)".to_string(), "[M+H]+".to_string(), "131.13".to_string()));
-        let repris = AtomicUsize::new(0);
-        let avec = compute_cache(mols.clone(), |m| { let r = cache.get(m); if r.is_some() { repris.fetch_add(1, Ordering::Relaxed); } r },
+        let reused = AtomicUsize::new(0);
+        let with = compute_cache(mols.clone(), |m| { let r = cache.get(m); if r.is_some() { reused.fetch_add(1, Ordering::Relaxed); } r },
                                  |_| Ok::<(), ()>(()), || std::thread::sleep(Duration::from_millis(2))).unwrap();
-        let sans = compute_cache(mols, |_| None, |_| Ok::<(), ()>(()), || std::thread::sleep(Duration::from_millis(2))).unwrap();
-        assert_eq!(avec, sans);
-        assert_eq!(repris.load(Ordering::Relaxed), entrees.len());
+        let without = compute_cache(mols, |_| None, |_| Ok::<(), ()>(()), || std::thread::sleep(Duration::from_millis(2))).unwrap();
+        assert_eq!(with, without);
+        assert_eq!(reused.load(Ordering::Relaxed), inputs.len());
     }
 
     fn get<'a>(out: &'a [(&'static str, String)], k: &str) -> &'a str {
@@ -656,16 +656,16 @@ mod tests {
     }
 
     #[test]
-    fn inchikey_calculee_avant_le_tautomere_stereo_gardee() {
-        // L-ornithine : avant, le tautomère canonique effaçait la stéréo (clé ...-UHFFFAOYSA-N)
+    fn inchikey_computed_before_tautomer_stereo_kept() {
+        // L-ornithine: previously, the canonical tautomer erased the stereo (key ...-UHFFFAOYSA-N)
         let out = process_single("NCCC[C@H](N)C(=O)O", "[M+H]+", "133.0972");
         assert_eq!(get(&out, "INCHIKEY"), "AHLPHDHHMVZTML-BYPYZUCNSA-N");
         assert_eq!(get(&out, "SMILES"), "NCCC[C@H](N)C(=O)O");
     }
 
     #[test]
-    fn tautomere_qui_change_la_molecule_ignore_pour_le_smiles() {
-        // Énone de stéroïde : RDKit déplaçait la double liaison (autre composé). Clé et SMILES de la molécule lue.
+    fn tautomer_that_changes_molecule_ignored_for_smiles() {
+        // Steroid enone: RDKit moved the double bond (another compound). Key and SMILES of the molecule read.
         let smi = "C[C@]12CC[C@H]3[C@@H](CCC4=CC(=O)CC[C@]43C)[C@@H]1CC[C@@H]2O";
         let out = process_single(smi, "[M+H]+", "289.2162");
         assert_eq!(get(&out, "INCHIKEY"), "MUMGGOZAMZWBJJ-VIUKOLAESA-N");
@@ -673,8 +673,8 @@ mod tests {
     }
 
     #[test]
-    fn tautomere_entre_heteroatomes_normalise_le_smiles() {
-        // Iminol -> amide : même InChI standard, le SMILES est écrit sous la forme normalisée
+    fn tautomer_between_heteroatoms_normalizes_smiles() {
+        // Iminol -> amide: same standard InChI, the SMILES is written in the normalized form
         let a = process_single("CC(O)=NCC(=O)O", "", "");
         let b = process_single("CC(=O)NCC(=O)O", "", "");
         assert_eq!(get(&a, "SMILES"), "CC(=O)NCC(=O)O");
@@ -683,13 +683,13 @@ mod tests {
     }
 
     #[test]
-    fn sel_ecrit_en_inchi_dessale() {
-        // Sulfate d'agmatine (InChI à deux composants), mesuré en [M+H]+ à m/z 131,13 : on garde l'agmatine
+    fn salt_written_as_inchi_desalted() {
+        // Agmatine sulfate (two-component InChI), measured as [M+H]+ at m/z 131.13: the agmatine is kept
         let inchi = "InChI=1S/C5H14N4.H2O4S/c6-3-1-2-4-9-5(7)8;1-5(2,3)4/h1-4,6H2,(H4,7,8,9);(H2,1,2,3,4)";
         let out = process_single(inchi, "[M+H]+", "131.13");
         assert_eq!(get(&out, "INCHIKEY"), "QYPPJABKJHAVHS-UHFFFAOYSA-N");
         assert_eq!(get(&out, "FORMULA"), "C5H14N4");
-        // Sans m/z précurseur : pas de dessalage (comportement inchangé)
+        // Without precursor m/z: no desalting (unchanged behavior)
         let out = process_single(inchi, "[M+H]+", "");
         assert!(get(&out, "FORMULA").contains('S'));
     }

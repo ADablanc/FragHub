@@ -1,4 +1,4 @@
-// En-tête de la passerelle C++ vers RDKit (voir shim.cc)
+// Header of the C++ bridge to RDKit (see shim.cc)
 #pragma once
 #include "rust/cxx.h"
 

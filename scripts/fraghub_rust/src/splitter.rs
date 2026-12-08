@@ -3,8 +3,8 @@ use pyo3::prelude::*;
 use rayon::prelude::*;
 use crate::spectrum::Spectrum;
 
-/// Les 12 bibliothèques de sortie : POS / NEG × LC / GC / DI (injection directe) × expérimental / in silico.
-/// Avant : 8 tables (LC / GC) passées une à une à chaque fonction d'écriture ; DI ajouté le 2026-11-11.
+/// The 12 output libraries: POS / NEG × LC / GC / DI (direct injection) × experimental / in silico.
+/// Before: 8 tables (LC / GC) passed one by one to each writing function; DI added on 2026-11-11.
 #[derive(Default)]
 pub struct Libraries {
     pub pos_lc: Vec<Spectrum>, pub pos_lc_insilico: Vec<Spectrum>,
@@ -15,9 +15,9 @@ pub struct Libraries {
     pub neg_di: Vec<Spectrum>, pub neg_di_insilico: Vec<Spectrum>,
 }
 
-/// Les 8 tables écrites dans les fichiers de sortie : les spectres DI (injection directe) sont écrits avec le LC
-/// (POS_LC, NEG_LC... : LC d'abord, puis DI), il n'y a pas de fichier DI. Le rapport, lui, garde LC et DI séparés
-/// (il lit Libraries). Des références vers les spectres de Libraries : rien n'est copié.
+/// The 8 tables written to the output files: DI (direct injection) spectra are written with LC
+/// (POS_LC, NEG_LC...: LC first, then DI), there is no DI file. The report, however, keeps LC and DI separate
+/// (it reads Libraries). References to the spectra of Libraries: nothing is copied.
 pub struct OutputTables<'a> {
     pub pos_lc: Vec<&'a Spectrum>, pub pos_lc_insilico: Vec<&'a Spectrum>,
     pub pos_gc: Vec<&'a Spectrum>, pub pos_gc_insilico: Vec<&'a Spectrum>,
@@ -25,7 +25,7 @@ pub struct OutputTables<'a> {
     pub neg_gc: Vec<&'a Spectrum>, pub neg_gc_insilico: Vec<&'a Spectrum>,
 }
 
-/// Séparation d'une bibliothèque.
+/// Separation of a library.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Separation { Lc, Gc, Di }
 
@@ -57,7 +57,7 @@ impl Libraries {
          &mut self.neg_gc, &mut self.neg_gc_insilico, &mut self.neg_di, &mut self.neg_di_insilico]
     }
 
-    /// Tables des fichiers de sortie : DI écrit avec le LC (voir OutputTables).
+    /// Tables of the output files: DI written with LC (see OutputTables).
     pub fn output_tables(&self) -> OutputTables<'_> {
         OutputTables {
             pos_lc: self.pos_lc.iter().chain(&self.pos_di).collect(),
@@ -71,8 +71,8 @@ impl Libraries {
         }
     }
 
-    /// Tous les spectres : LC et GC dans l'ordre d'avant (POS LC, POS GC, NEG LC, NEG GC, expérimental puis in
-    /// silico), puis DI.
+    /// All spectra: LC and GC in the former order (POS LC, POS GC, NEG LC, NEG GC, experimental then in
+    /// silico), then DI.
     pub fn all_spectra(&self) -> impl Iterator<Item = &Spectrum> {
         self.pos_lc.iter().chain(&self.pos_lc_insilico).chain(&self.pos_gc).chain(&self.pos_gc_insilico)
             .chain(&self.neg_lc).chain(&self.neg_lc_insilico).chain(&self.neg_gc).chain(&self.neg_gc_insilico)
@@ -80,7 +80,7 @@ impl Libraries {
     }
 }
 
-/// Séparation d'un spectre : GC d'abord (règle is_gc_spectrum), puis DI (injection directe), sinon LC.
+/// Separation of a spectrum: GC first (is_gc_spectrum rule), then DI (direct injection), otherwise LC.
 pub fn separation_of(spec: &Spectrum) -> Separation {
     let instr = spec.metadata.get("INSTRUMENTTYPE").map(|s| s.as_str()).unwrap_or("");
     let filename = crate::globals_vars::input_filename(&spec.metadata);
@@ -89,10 +89,10 @@ pub fn separation_of(spec: &Spectrum) -> Separation {
     else { Separation::Lc }
 }
 
-/// Trie les spectres dans les 12 bibliothèques (LC/GC/DI, POS/NEG, IN_SILICO/EXP).
+/// Sorts the spectra into the 12 libraries (LC/GC/DI, POS/NEG, IN_SILICO/EXP).
 ///
-/// `par_iter().fold(...).reduce(...)` : chaque cœur trie son paquet (`fold`), puis les paquets sont fusionnés
-/// (`reduce`) ; l'ordre des spectres est gardé dans chaque table.
+/// `par_iter().fold(...).reduce(...)`: each core sorts its batch (`fold`), then the batches are merged
+/// (`reduce`); the order of the spectra is kept in each table.
 pub fn master_splitter(
     py: Python,
     spectrum_list: Vec<Spectrum>,
@@ -108,15 +108,15 @@ pub fn master_splitter(
     if let Some(cb) = &total_items_callback { cb.call1(py, (total_items, 0))?; }
 
     let result = py.allow_threads(|| {
-        // Les spectres sont DÉPLACÉS dans les tables (et non copiés) : avant, la liste complète et sa copie triée
-        // existaient en même temps. Même ordre qu'avant dans chaque table (fold puis reduce gardent l'ordre).
+        // The spectra are MOVED into the tables (not copied): before, the full list and its sorted copy
+        // existed at the same time. Same order as before in each table (fold then reduce keep the order).
         spectrum_list
             .into_par_iter()
             .fold(Libraries::default, |mut acc, spec| {
                 let ionmode = spec.metadata.get("IONMODE").map(|s| s.as_str()).unwrap_or("").to_lowercase();
 
-                // Ni positif ni négatif : ne devrait plus arriver, check_for_bad_adduct supprime ces spectres
-                // avec un motif (ionmode_missing_or_invalid.csv). Avant, ils disparaissaient ici sans trace.
+                // Neither positive nor negative: should no longer happen, check_for_bad_adduct deletes these spectra
+                // with a reason (ionmode_missing_or_invalid.csv). Before, they vanished here without a trace.
                 if ionmode == "positive" || ionmode == "negative" {
                     let is_pos = ionmode == "positive";
                     let sep = separation_of(&spec);
@@ -126,7 +126,7 @@ pub fn master_splitter(
                 acc
             })
             .reduce(Libraries::default, |mut a, mut b| {
-                // On fusionne les résultats de tous les threads
+                // Merge the results of all threads
                 a.append(&mut b);
                 a
             })
@@ -150,7 +150,7 @@ mod tests {
     }
 
     #[test]
-    fn douze_bibliotheques() {
+    fn twelve_libraries() {
         let mut libs = Libraries::default();
         for (m, t, p) in [("positive", "LC-ESI-QTOF", "false"), ("positive", "DI-ESI-QTOF", "false"), ("negative", "DI-PTR-TOF", "true"),
                           ("negative", "GC-EI-TOF", "false"), ("positive", "EI-B", "true")] {
@@ -160,7 +160,7 @@ mod tests {
         }
         assert_eq!((libs.pos_lc.len(), libs.pos_di.len(), libs.neg_di_insilico.len(), libs.neg_gc.len(), libs.pos_gc_insilico.len()), (1, 1, 1, 1, 1));
         assert_eq!(libs.all_spectra().count(), 5);
-        // Fichiers de sortie : DI écrit avec le LC (LC d'abord), rien de copié
+        // Output files: DI written with LC (LC first), nothing copied
         let out = libs.output_tables();
         assert_eq!((out.pos_lc.len(), out.neg_lc_insilico.len(), out.neg_gc.len(), out.pos_gc_insilico.len()), (2, 1, 1, 1));
         assert_eq!(out.pos_lc[0].metadata["INSTRUMENTTYPE"], "LC-ESI-QTOF");
@@ -169,7 +169,7 @@ mod tests {
     }
 
     #[test]
-    fn tri_des_spectres_en_bibliotheques_ordre_garde() {
+    fn spectra_sorted_into_libraries_order_kept() {
         let mut list = Vec::new();
         for (i, (m, t, p)) in [("positive", "LC-ESI-QTOF", "false"), ("POSITIVE", "LC-ESI-QTOF", "false"),
                                ("negative", "GC-EI-TOF", "true"), ("", "LC-ESI-QTOF", "false"),
@@ -180,13 +180,13 @@ mod tests {
         }
         let libs = crate::loaders::test_support::with_py(|py| master_splitter(py, list, None, None, None, None)).unwrap();
         let names: Vec<&str> = libs.pos_lc.iter().map(|s| s.metadata["NAME"].as_str()).collect();
-        assert_eq!(names, vec!["0", "1", "4"]);   // mode écrit en majuscules accepté, ordre d'entrée gardé
+        assert_eq!(names, vec!["0", "1", "4"]);   // upper-case mode accepted, input order kept
         assert_eq!(libs.neg_gc_insilico.len(), 1);
-        assert_eq!(libs.all_spectra().count(), 4);   // sans mode d'ionisation : écarté
+        assert_eq!(libs.all_spectra().count(), 4);   // no ionization mode: discarded
     }
 
     #[test]
-    fn separation_lue_aussi_dans_le_nom_du_fichier() {
+    fn separation_also_read_from_file_name() {
         let mut s = spec("positive", "ESI-QTOF", "false");
         s.metadata.insert("FILENAME".into(), "MoNA_GC.msp".into());
         assert_eq!(separation_of(&s), Separation::Gc);

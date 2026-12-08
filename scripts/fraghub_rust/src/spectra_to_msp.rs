@@ -2,23 +2,23 @@
 use crate::spectrum::Spectrum;
 use std::fmt::Write;
 
-// Fonction pour extraire et nettoyer une valeur depuis le dictionnaire Python
+// Function to extract and clean a value from the Python dictionary
 fn get_string(spec: &Spectrum, key: &str) -> String {
     if key == "PEAKS_LIST" {
-        // --- NOUVEAU : On tente d'abord de récupérer la chaîne avec les formules De Novo ---
+        // --- NEW: first try to get the string with the De Novo formulas ---
         if let Some(val) = spec.metadata.get("PEAKS_LIST") {
             if !val.trim().is_empty() && val != "NOT FOUND" {
                 let sep = if val.contains(';') { ';' } else { '\n' };
                 let lines_count = val.split(sep).filter(|s| !s.trim().is_empty()).count();
 
-                // Si la chaîne contient des lettres (formules) et correspond au bon nombre de pics, on l'utilise
+                // If the string contains letters (formulas) and matches the right number of peaks, use it
                 if lines_count == spec.peaks.len() && val.chars().any(|c| c.is_ascii_alphabetic()) {
-                    return val.replace(";", "\n"); // On s'assure d'avoir le format MSP
+                    return val.replace(";", "\n"); // Make sure the MSP format is used
                 }
             }
         }
 
-        // --- COMPORTEMENT PAR DÉFAUT : Reconstruction rapide depuis les vecteurs ---
+        // --- DEFAULT BEHAVIOUR: fast rebuild from the vectors ---
         if spec.peaks.is_empty() { return "NOT FOUND".to_string(); }
         let mut peaks_str = String::with_capacity(spec.peaks.len() * 20);
         for (i, &(mz, int)) in spec.peaks.iter().enumerate() {
@@ -37,10 +37,10 @@ fn get_string(spec: &Spectrum, key: &str) -> String {
     "NOT FOUND".to_string()
 }
 
-/// Texte MSP d'un spectre (sans la ligne vide qui le sépare du suivant). Code inchangé, sorti de l'ancienne
-/// conversion de tous les spectres d'un coup (spectra_to_msp_processing) : le texte est maintenant fabriqué au
-/// moment de l'écriture, par paquets (writers/msp_writer.rs), au lieu d'être gardé en mémoire pour tous les
-/// spectres (plusieurs Go sur une base complète, pendant toute l'écriture du CSV et du MSP).
+/// MSP text of a spectrum (without the empty line separating it from the next one). Unchanged code, taken out of the former
+/// conversion of all spectra at once (spectra_to_msp_processing): the text is now built at
+/// writing time, in batches (writers/msp_writer.rs), instead of being kept in memory for all the
+/// spectra (several GB on a full database, during the whole CSV and MSP writing).
 pub(crate) fn msp_text(spec: &Spectrum) -> String {
     let mut spectrum = String::with_capacity(2048);
 
@@ -94,7 +94,7 @@ mod tests {
     }
 
     #[test]
-    fn champs_absents_ou_nan_ecrits_not_found() {
+    fn missing_or_nan_fields_written_not_found() {
         let text = msp_text(&spectrum(&[("NAME", "Caffeine"), ("RT", "nan"), ("SMILES", "  ")], vec![(138.06, 1.0)]));
         assert!(text.starts_with("NAME: Caffeine\nPRECURSORMZ: NOT FOUND\n"));
         assert!(text.contains("\nRT: NOT FOUND\n") && text.contains("\nSMILES: NOT FOUND\n"));
@@ -102,23 +102,23 @@ mod tests {
     }
 
     #[test]
-    fn methode_de_fragmentation_et_commentaire() {
+    fn fragmentation_method_and_comment() {
         let text = msp_text(&spectrum(&[("FRAGMENTATIONMETHODE", "HCD"), ("FILENAME", "a.msp"), ("SPLASH", "splash10-x")], vec![]));
         assert!(text.contains("\nDISSOCIATIONMETHOD: HCD\n"));
         assert!(text.contains("\nCOMMENT: FILENAME=a.msp; DATABASE_NAME=NOT FOUND; FILEHASH=NOT FOUND; PREDICTED=NOT FOUND; SPLASH=splash10-x;"));
-        assert!(text.ends_with("NUM PEAKS: NOT FOUND\n\n"));   // aucun pic : rien après NUM PEAKS
+        assert!(text.ends_with("NUM PEAKS: NOT FOUND\n\n"));   // no peak: nothing after NUM PEAKS
     }
 
     #[test]
-    fn pics_avec_formules_de_novo() {
+    fn peaks_with_de_novo_formulas() {
         let peaks = vec![(110.07, 50.0), (138.06, 100.0)];
-        // formules du de novo, autant de lignes que de pics : reprises (« ; » devenu saut de ligne)
+        // de novo formulas, as many lines as peaks: taken (« ; » turned into a newline)
         let s = spectrum(&[("PEAKS_LIST", "110.07 50 C6H8NO+/0.5;138.06 100 C7H8NO+/1.2")], peaks.clone());
         assert!(msp_text(&s).ends_with("110.07 50 C6H8NO+/0.5\n138.06 100 C7H8NO+/1.2\n"));
-        // nombre de lignes différent du nombre de pics : pics reconstruits
+        // number of lines different from the number of peaks: peaks rebuilt
         let s = spectrum(&[("PEAKS_LIST", "110.07 50 C6H8NO+/0.5")], peaks.clone());
         assert!(msp_text(&s).ends_with("110.07 50\n138.06 100\n"));
-        // texte sans formule : pics reconstruits
+        // text without formula: peaks rebuilt
         let s = spectrum(&[("PEAKS_LIST", "110.07 50\n138.06 100")], peaks);
         assert!(msp_text(&s).ends_with("110.07 50\n138.06 100\n"));
     }

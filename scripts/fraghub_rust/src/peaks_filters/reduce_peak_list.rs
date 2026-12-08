@@ -1,32 +1,32 @@
 // src/peaks_filters/reduce_peak_list.rs
 
-/// Réduit la liste des pics pour ne conserver que les `max_peaks` les plus intenses.
+/// Reduces the peak list to keep only the `max_peaks` most intense peaks.
 /// 
-/// Pour un développeur Python : Cette fonction équivaut à trier une liste par la valeur de l'intensité 
-/// de manière décroissante, couper (slicer) la liste à `max_peaks`, puis la retrier par valeur m/z croissante.
+/// For a Python developer: this function amounts to sorting a list by intensity 
+/// in descending order, slicing the list at `max_peaks`, then re-sorting it by ascending m/z.
 ///
 /// # Arguments
-/// * `peaks` (Vec<(f64, f64)>) : Le vecteur `mut`able de pics.
-/// * `max_peaks` (usize) : Le nombre maximum de pics à conserver.
+/// * `peaks` (Vec<(f64, f64)>) : The `mut`able vector of peaks.
+/// * `max_peaks` (usize) : The maximum number of peaks to keep.
 ///
 /// # Returns
-/// * `Vec<(f64, f64)>` : La liste réduite des pics.
+/// * `Vec<(f64, f64)>` : The reduced peak list.
 pub fn reduce_peak_list(
     mut peaks: Vec<(f64, f64)>,
     max_peaks: usize
 ) -> Vec<(f64, f64)> {
     if peaks.len() > max_peaks {
-        // En Rust, les flottants (`f64`) ne peuvent pas être comparés directement avec `.cmp()` 
-        // à cause de la valeur spéciale `NaN` (Not a Number). On utilise `partial_cmp` qui renvoie un `Option`.
-        // `unwrap_or(std::cmp::Ordering::Equal)` gère le cas où `NaN` apparaît en les considérant comme égaux.
-        // Tri décroissant sur l'intensité (`b.1` vs `a.1`).
+        // In Rust, floats (`f64`) cannot be compared directly with `.cmp()` 
+        // because of the special value `NaN` (Not a Number). `partial_cmp` is used, which returns an `Option`.
+        // `unwrap_or(std::cmp::Ordering::Equal)` handles the case where `NaN` appears by treating them as equal.
+        // Descending sort on intensity (`b.1` vs `a.1`).
         peaks.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
         
-        // `.truncate()` coupe le vecteur sur place pour ne garder que les N premiers éléments. 
-        // C'est l'équivalent de `peaks = peaks[:max_peaks]` en Python, mais sans copier la mémoire.
+        // `.truncate()` cuts the vector in place to keep only the first N elements. 
+        // It is the equivalent of `peaks = peaks[:max_peaks]` in Python, but without copying memory.
         peaks.truncate(max_peaks);
         
-        // Tri croissant sur la masse m/z (`a.0` vs `b.0`).
+        // Ascending sort on m/z (`a.0` vs `b.0`).
         peaks.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
     }
     peaks
@@ -37,13 +37,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn garde_les_plus_intenses_tries_par_mz() {
+    fn keeps_most_intense_sorted_by_mz() {
         let peaks = vec![(300.0, 5.0), (100.0, 50.0), (200.0, 1.0), (150.0, 30.0)];
         assert_eq!(reduce_peak_list(peaks, 2), vec![(100.0, 50.0), (150.0, 30.0)]);
     }
 
     #[test]
-    fn liste_assez_courte_inchangee_dans_son_ordre() {
+    fn short_enough_list_unchanged_in_its_order() {
         let peaks = vec![(300.0, 5.0), (100.0, 50.0)];
         assert_eq!(reduce_peak_list(peaks.clone(), 2), peaks);
     }

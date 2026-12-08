@@ -1,10 +1,10 @@
-// Lecture des nombres saisis dans les champs de l'interface (onglets Filters et De Novo).
+// Reading of the numbers typed in the interface fields (Filters and De Novo tabs).
 
 /**
- * Nombre décimal positif ou nul saisi par l'utilisateur : « 12 », « 12.5 », « 12,5 », « ,5 », « 12. ».
- * Renvoie null pour tout le reste (champ vide, texte, « 1,234,5 », « 1.2.3 », nombre négatif) : la valeur n'est
- * alors pas envoyée au serveur. Avant, parseFloat lisait « 1,234,5 » comme 1.234, un champ vide ou un texte
- * donnait NaN (envoyé comme null, et le serveur refusait le run), et la tolérance de novo devenait 0 ppm.
+ * Non-negative decimal number typed by the user: "12", "12.5", "12,5", ",5", "12.".
+ * Returns null for anything else (empty field, text, "1,234,5", "1.2.3", negative number): the value is then
+ * not sent to the server. Previously, parseFloat read "1,234,5" as 1.234, an empty field or a text
+ * gave NaN (sent as null, and the server refused the run), and the de novo tolerance became 0 ppm.
  */
 export function parseDecimal(text) {
   const t = String(text ?? '').trim()
@@ -14,8 +14,8 @@ export function parseDecimal(text) {
 }
 
 /**
- * Message d'erreur du serveur Python (réponse de POST /run-analysis) en texte lisible.
- * FastAPI renvoie `detail` en texte (erreur de FragHub) ou en liste (réglage invalide :
+ * Error message of the Python server (response of POST /run-analysis) as readable text.
+ * FastAPI returns `detail` as text (FragHub error) or as a list (invalid setting:
  * [{loc: ['body', 'csv'], msg: 'Input should be a valid number'}]).
  */
 export function serverErrorText(detail) {

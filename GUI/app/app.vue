@@ -56,8 +56,8 @@
             </v-tabs-window>
           </v-card-text>
 
-          <!-- Erreur du dernier lancement (réglage refusé par le serveur, serveur injoignable) ou saisie invalide :
-               affichée au-dessus du bouton START. Avant, l'interface revenait aux onglets sans rien dire. -->
+          <!-- Error of the last run (setting refused by the server, server unreachable) or invalid input:
+               shown above the START button. Previously, the interface went back to the tabs silently. -->
           <v-alert
               v-if="startBlockedText || startError"
               type="error"
@@ -99,7 +99,7 @@ const activeTab = ref('input')
 const isDarkMode = ref(false)
 const isExecuting = useState('isExecuting', () => false)
 
-// Le splash est géré par Electron — app.vue s'affiche directement prête
+// The splash is handled by Electron — app.vue is shown ready directly
 const parameters = useState('parameters', () => ({
   input_directory: [],
   output_directory: "",
@@ -125,17 +125,16 @@ const parameters = useState('parameters', () => ({
   msp: 1.0,
   json: 1.0,
   mzspeclib_json: 1.0,
-  reset_updates: 0.0,
-  write_perf_logs: 0.0
+  reset_updates: 0.0
 }))
 
-// Champs numériques dont la saisie n'est pas un nombre (onglets Filters et De Novo, useNumberFields) : START bloqué
+// Numeric fields whose input is not a number (Filters and De Novo tabs, useNumberFields): START blocked
 const invalidFields = useState('invalidFields', () => ({}))
 const startBlockedText = computed(() => {
   const keys = Object.keys(invalidFields.value)
   return keys.length ? `Invalid value (number expected): ${keys.join(', ')}` : ''
 })
-// Dernière erreur de lancement, effacée au lancement suivant
+// Last run error, cleared at the next run
 const startError = ref('')
 
 watch(isDarkMode, async (val) => {
@@ -155,7 +154,7 @@ onMounted(async () => {
 const startExecution = async () => {
   if (startBlockedText.value) return
   startError.value = ''
-  // Affiche l'écran de progression immédiatement pour que le socket soit prêt
+  // Show the progress screen immediately so that the socket is ready
   isExecuting.value = true
 
   setTimeout(async () => {
@@ -166,15 +165,15 @@ const startExecution = async () => {
         body: JSON.stringify(parameters.value),
       })
       if (!response.ok) {
-        // Run refusé : retour aux onglets, avec le message du serveur
+        // Run refused: back to the tabs, with the server message
         let detail = `HTTP ${response.status}`
-        try { detail = serverErrorText((await response.json()).detail) } catch { /* réponse sans JSON */ }
-        console.error("Erreur serveur :", detail)
+        try { detail = serverErrorText((await response.json()).detail) } catch { /* response without JSON */ }
+        console.error("Server error:", detail)
         startError.value = `FragHub server refused the run: ${detail}`
         isExecuting.value = false
       }
     } catch (err) {
-      console.error("Connexion impossible :", err)
+      console.error("Connection failed:", err)
       startError.value = 'FragHub server unreachable (http://127.0.0.1:8000). Please restart FragHub.'
       isExecuting.value = false
     }

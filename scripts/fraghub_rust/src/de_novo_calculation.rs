@@ -8,7 +8,7 @@ use regex::Regex;
 
 static FORMULA_PATTERN: Lazy<Regex> = Lazy::new(|| Regex::new(r"([A-Z][a-z]*)(\d*)").unwrap());
 
-// Dictionnaire des masses exactes (Strictement identique à atoms_of_life)
+// Exact mass dictionary (strictly identical to atoms_of_life)
 fn get_atom_mass(symbol: &str) -> Option<f64> {
     match symbol {
         "H" => Some(1.0078250322), "C" => Some(12.000000), "N" => Some(14.003074004),
@@ -22,7 +22,7 @@ fn get_atom_mass(symbol: &str) -> Option<f64> {
     }
 }
 
-// Récupération des valences pour le DBE (Cas Complexes)
+// Valences for the DBE (complex cases)
 fn get_valence(symbol: &str) -> i32 {
     match symbol {
         "C" => 4, "N" => 3, "P" => 3, "H" => 1, "F" => 1, "Cl" => 1,
@@ -30,7 +30,7 @@ fn get_valence(symbol: &str) -> i32 {
     }
 }
 
-// Emulation STRICTE du Banker's Rounding de Python (round-half-to-even)
+// STRICT emulation of Python's banker's rounding (round-half-to-even)
 fn py_round(val: f64, decimals: i32) -> f64 {
     let multiplier = 10_f64.powi(decimals);
     let v = val * multiplier;
@@ -49,7 +49,7 @@ fn py_round(val: f64, decimals: i32) -> f64 {
     if val < 0.0 { -rounded_abs / multiplier } else { rounded_abs / multiplier }
 }
 
-// Emulation parfaite de str(float) de Python
+// Exact emulation of Python's str(float)
 fn py_format_float(f: f64) -> String {
     let mut s = format!("{}", f);
     if !s.contains('.') && !s.contains('e') && !s.contains('E') {
@@ -58,7 +58,7 @@ fn py_format_float(f: f64) -> String {
     s
 }
 
-// Fonction récursive mathématiquement identique à l'algorithme Numba
+// Recursive function mathematically identical to the Numba algorithm
 fn generate_combinations(
     element_index: usize,
     current_mass: f64,
@@ -90,10 +90,10 @@ fn generate_combinations(
             max_counts, min_mass, max_mass, max_remaining_masses, results
         );
     }
-    composition[element_index] = 0; // Backtracking parfait
+    composition[element_index] = 0; // Exact backtracking
 }
 
-// Formatage Strict Hill System
+// Strict Hill system formatting
 fn format_hill_system(composition: &HashMap<&str, u32>) -> String {
     let mut result = String::new();
     let mut comps = composition.clone();
@@ -118,7 +118,7 @@ fn format_hill_system(composition: &HashMap<&str, u32>) -> String {
     result
 }
 
-// Moteur de traitement d'un spectre individuel
+// Processing engine for a single spectrum
 fn process_spectrum_peaks(formula: &str, peaks_list_str: &str, ppm_tol: f64, ion_mode: &str) -> String {
     let mut max_comp: HashMap<String, u32> = HashMap::new();
     let mut present_elements: HashSet<String> = HashSet::new();
@@ -130,7 +130,7 @@ fn process_spectrum_peaks(formula: &str, peaks_list_str: &str, ppm_tol: f64, ion
         if get_atom_mass(&el).is_some() {
             max_comp.insert(el.clone(), count);
         }
-        present_elements.insert(el); // Sauvegarde pour la vérification is_simple
+        present_elements.insert(el); // Kept for the is_simple check
     }
 
     let mut elements_to_test: Vec<String> = max_comp.keys().cloned().collect();
@@ -158,7 +158,7 @@ fn process_spectrum_peaks(formula: &str, peaks_list_str: &str, ppm_tol: f64, ion
     let mut new_peaks_list = String::with_capacity(peaks_list_str.len() + 200);
     let mut has_annotations = false;
 
-    // Split strict (toujours sur saut de ligne pour simuler la fonction Python qui finit par join("\n"))
+    // Strict split (always on newline, to mimic the Python function that ends with join("\n"))
     let lines: Vec<&str> = peaks_list_str.trim().split('\n').collect();
     let mut is_first_line = true;
 
@@ -255,12 +255,12 @@ fn process_spectrum_peaks(formula: &str, peaks_list_str: &str, ppm_tol: f64, ion
 
                 let error_ppm = ((current_mass - target_mass) / target_mass) * 1_000_000.0;
 
-                // Emulation totale du Python: round(error, 2) + str()
+                // Full emulation of Python: round(error, 2) + str()
                 let rounded_error = py_round(error_ppm, 2);
                 let formatted_error = py_format_float(rounded_error);
 
-                // Charge de l'ion : « - » en mode négatif (ion déprotoné, un H retiré ci-dessus), « + » sinon.
-                // Avant, « + » était écrit dans les deux cas.
+                // Ion charge: « - » in negative mode (deprotonated ion, one H removed above), « + » otherwise.
+                // Before, « + » was written in both cases.
                 let sign = if is_neg { '-' } else { '+' };
                 best_formula = format!("{}{}/{}", format_hill_system(&ion_comp), sign, formatted_error);
                 has_annotations = true;
@@ -285,12 +285,12 @@ fn process_spectrum_peaks(formula: &str, peaks_list_str: &str, ppm_tol: f64, ion
     new_peaks_list
 }
 
-/// Calcule et attribue les formules chimiques aux fragments (algorithme de-novo).
+/// Computes and assigns chemical formulas to the fragments (de novo algorithm).
 ///
-/// Pour un développeur Python : C'est la fonction la plus complexe mathématiquement (Backtracking/Combinaisons).
-/// L'implémentation Rust émule parfaitement l'algorithme "Numba" utilisé côté Python,
-/// mais sans le fameux GIL (Global Interpreter Lock). En utilisant `par_iter_mut()`,
-/// la charge colossale du calcul "De Novo" est répartie sur tous les cœurs du processeur Mac.
+/// For a Python developer: this is the most mathematically complex function (backtracking/combinations).
+/// The Rust implementation exactly emulates the "Numba" algorithm used on the Python side,
+/// but without the famous GIL (Global Interpreter Lock). With `par_iter_mut()`,
+/// the huge "De Novo" computation load is spread over all the cores of the Mac processor.
 pub fn de_novo_calculation_processing(
     py: Python,
     mut spectrum_list: Vec<Spectrum>,
@@ -314,7 +314,7 @@ pub fn de_novo_calculation_processing(
     let mut processed = 0;
 
     for chunk in spectrum_list.chunks_mut(chunk_size) {
-        crate::stop::check()?; // arrêt demandé (stop.rs)
+        crate::stop::check()?; // stop requested (stop.rs)
         py.allow_threads(|| {
             chunk.par_iter_mut().for_each(|spec| {
                 let formula = spec.metadata.get("FORMULA").cloned().unwrap_or_default();
@@ -390,8 +390,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn arrondi_comme_python() {
-        // round() de Python : au plus proche, et à égalité vers le chiffre pair
+    fn rounding_like_python() {
+        // Python's round(): to nearest, and ties to the even digit
         assert_eq!(py_round(2.5, 0), 2.0);
         assert_eq!(py_round(3.5, 0), 4.0);
         assert_eq!(py_round(-2.5, 0), -2.0);
@@ -400,42 +400,42 @@ mod tests {
     }
 
     #[test]
-    fn nombre_ecrit_comme_python() {
+    fn number_written_like_python() {
         assert_eq!(py_format_float(1.0), "1.0");
         assert_eq!(py_format_float(-0.09), "-0.09");
         assert_eq!(py_format_float(12.5), "12.5");
     }
 
     #[test]
-    fn formule_en_notation_de_hill() {
+    fn formula_in_hill_notation() {
         let comp: HashMap<&str, u32> = [("O", 2), ("N", 1), ("H", 8), ("C", 7), ("S", 0), ("Cl", 1)].into_iter().collect();
         assert_eq!(format_hill_system(&comp), "C7H8ClNO2");
-        let sans_carbone: HashMap<&str, u32> = [("O", 1), ("H", 2)].into_iter().collect();
-        assert_eq!(format_hill_system(&sans_carbone), "H2O");
+        let without_carbon: HashMap<&str, u32> = [("O", 1), ("H", 2)].into_iter().collect();
+        assert_eq!(format_hill_system(&without_carbon), "H2O");
     }
 
     #[test]
-    fn fragment_de_la_cafeine_annote() {
-        // C7H7NO neutre = 121.05276 ; ion [M+H]+ = 122.06059 ; écart de -0.09 ppm
+    fn caffeine_fragment_annotated() {
+        // Neutral C7H7NO = 121.05276; [M+H]+ ion = 122.06059; difference of -0.09 ppm
         let out = process_spectrum_peaks("C8H10N4O2", "122.0606 100\n50 3", 10.0, "positive");
         assert_eq!(out, "122.0606 100 C7H8NO+/-0.09\n50 3 ");
     }
 
     #[test]
-    fn mode_negatif_ion_deprotone() {
-        // même fragment neutre, ion [M-H]- = 120.04494
+    fn negative_mode_deprotonated_ion() {
+        // same neutral fragment, [M-H]- ion = 120.04494
         let out = process_spectrum_peaks("C8H10N4O2", "120.0449 100", 10.0, "negative");
         assert!(out.starts_with("120.0449 100 C7H6NO-/"), "{out}");
     }
 
     #[test]
-    fn aucun_pic_annote_texte_inchange() {
+    fn no_peak_annotated_text_unchanged() {
         assert_eq!(process_spectrum_peaks("C8H10N4O2", "999.9 100", 10.0, "positive"), "999.9 100");
-        assert_eq!(process_spectrum_peaks("Xx2", "122.0606 100", 10.0, "positive"), "122.0606 100");   // élément inconnu
+        assert_eq!(process_spectrum_peaks("Xx2", "122.0606 100", 10.0, "positive"), "122.0606 100");   // unknown element
     }
 
     #[test]
-    fn masse_atteignable_avec_la_formule() {
+    fn mass_reachable_with_formula() {
         assert!(is_valid_peak("C8H10N4O2", 121.05276, 5.0));
         assert!(!is_valid_peak("C8H10N4O2", 121.2, 5.0));
         assert!(!is_valid_peak("C8H10N4O2", 0.0, 5.0));

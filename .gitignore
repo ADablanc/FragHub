@@ -1,11 +1,11 @@
 # =============================================================================
-# FragHub — fichiers à ne pas versionner
+# FragHub — files not to put under version control
 # =============================================================================
 
-# --- Fichiers temporaires (règle de .agents/AGENTS.md : tout le temporaire dans scratch/) ---
+# --- Temporary files (rule of .agents/AGENTS.md: everything temporary in scratch/) ---
 /scratch/
 
-# --- Sorties de runs lancés à la racine du projet ---
+# --- Outputs of runs started at the project root ---
 /DELETED_SPECTRUMS/
 /updates.json
 /dummy.csv
@@ -15,15 +15,15 @@ __pycache__/
 *.py[cod]
 .venv/
 
-# --- Rust (dossiers de compilation de chaque crate) ---
+# --- Rust (build folders of each crate) ---
 /scripts/fraghub_rust/target/
 /scripts/build_dataset/target/
-# Ancienne copie du code Rust (plus utilisée)
+# Old copy of the Rust code (no longer used)
 /scripts/fraghub_rust/src_backup/
-# node_modules de puppeteer, sans rapport avec le moteur Rust
+# puppeteer node_modules, unrelated to the Rust engine
 /scripts/fraghub_rust/node_modules/
 
-# --- PyInstaller (exécutable du back-end) ---
+# --- PyInstaller (back-end executable) ---
 /scripts/build/
 /scripts/dist/
 /scripts/FragHub.spec
@@ -35,7 +35,7 @@ __pycache__/
 /GUI/dist
 /GUI/dist_electron/
 
-# --- Anciens dossiers Python vides (il n'y reste que des __pycache__) ---
+# --- Old empty Python folders (only __pycache__ left in them) ---
 /scripts/convertors/
 /scripts/normalizer/
 /scripts/peaks_filters/
@@ -43,26 +43,28 @@ __pycache__/
 /scripts/GUI/tabs/
 /scripts/GUI/utils/
 
-# --- Base interne de molécules : publiée sur Zenodo, téléchargée par scripts/internal_database.py ---
+# --- Internal molecule database: published on Zenodo, downloaded by scripts/internal_database.py ---
 /datas/internal_databases.parquet/
 /datas/internal_databases.parquet.tmp/
 /datas/internal_databases.parquet.old/
 /datas/internal_database_*.zip
 /datas/internal_database_*.zip.part
 
-# --- Données : sauvegardes et modèles non utilisés ---
+# --- Data: backups and unused models ---
 /datas/adduct_to_convert.xlsx
 /datas/*backup*
 /datas/npclassifier_models/
 
-# --- Réglages personnels des éditeurs et du système ---
+# --- Personal editor and system settings ---
 .idea/
 .vscode/
 .DS_Store
 Thumbs.db
-# --- Caches des outils de test et d'analyse (pytest, ruff) ---
+# --- Caches of the test and analysis tools (pytest, ruff) ---
 .pytest_cache/
 .ruff_cache/
 
-# Licences des logiciels tiers : générées à la construction (scripts/third_party_licenses.py)
+# Third-party software licenses: generated at build time (scripts/third_party_licenses.py)
 /THIRD_PARTY_LICENSES.txt
+/datas/internal_databases.parquet.bak/
+/instrument_tree_generator/target/

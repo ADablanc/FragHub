@@ -1,6 +1,6 @@
 const { contextBridge, ipcRenderer } = require('electron')
 
-// On expose une API globale nommée "electronAPI" à ton code Vue
+// Expose a global API named "electronAPI" to the Vue code
 contextBridge.exposeInMainWorld('electronAPI', {
     selectFiles: () => ipcRenderer.invoke('dialog:openFiles'),
     selectFolder: () => ipcRenderer.invoke('dialog:openFolder')

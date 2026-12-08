@@ -1,8 +1,8 @@
-// Compile la passerelle C++ vers RDKit (src/rdkit_native/shim.cc) et la lie aux bibliothèques
-// RDKit précompilées de conda-forge (paquet librdkit-dev + libboost-headers).
+// Compiles the C++ bridge to RDKit (src/rdkit_native/shim.cc) and links it to the prebuilt RDKit
+// libraries from conda-forge (packages librdkit-dev + libboost-headers).
 //
-// Dossier de l'environnement conda : variable RDKIT_PREFIX, sinon ~/rdkit_cpp
-// (ex. sous Windows : mamba create -p C:\Users\<nom>\rdkit_cpp -c conda-forge librdkit-dev libboost-headers).
+// Conda environment folder: RDKIT_PREFIX variable, otherwise ~/rdkit_cpp
+// (e.g. on Windows: mamba create -p C:\Users\<name>\rdkit_cpp -c conda-forge librdkit-dev libboost-headers).
 use std::path::PathBuf;
 
 fn main() {
@@ -18,14 +18,14 @@ fn main() {
         }
     };
     let windows = std::env::var("CARGO_CFG_TARGET_OS").unwrap() == "windows";
-    // Sous Windows, conda range en-têtes et bibliothèques dans Library\
+    // On Windows, conda puts headers and libraries in Library\
     let base = if windows { prefix.join("Library") } else { prefix.clone() };
     let include = base.join("include");
     if !include.join("rdkit").join("GraphMol").exists() {
         panic!(
-            "RDKit C++ introuvable dans {}.\n\
-             Installez-le avec : mamba create -p {} -c conda-forge librdkit-dev=2026.09.1 libboost-headers\n\
-             ou indiquez son dossier dans la variable RDKIT_PREFIX.",
+            "RDKit C++ not found in {}.\n\
+             Install it with: mamba create -p {} -c conda-forge librdkit-dev=2026.09.1 libboost-headers\n\
+             or set its folder in the RDKIT_PREFIX variable.",
             prefix.display(), prefix.display()
         );
     }
@@ -37,9 +37,9 @@ fn main() {
         .std("c++20")
         .warnings(false);
     if windows {
-        // RDKIT_DYN_LINK : importer les fonctions depuis les DLL de RDKit (__declspec(dllimport))
-        // BOOST_ALL_NO_LIB : pas de liaison automatique à Boost (les DLL de RDKit chargent les leurs)
-        // /Zc:__cplusplus : MSVC annonce sa vraie version du C++
+        // RDKIT_DYN_LINK: import functions from the RDKit DLLs (__declspec(dllimport))
+        // BOOST_ALL_NO_LIB: no automatic linking to Boost (the RDKit DLLs load their own)
+        // /Zc:__cplusplus: MSVC reports its real C++ version
         b.flag("/EHsc").flag("/bigobj").flag("/Zc:__cplusplus").flag("/permissive-")
             .define("NOMINMAX", None).define("RDKIT_DYN_LINK", None).define("BOOST_ALL_NO_LIB", None);
     }
@@ -52,7 +52,7 @@ fn main() {
         println!("cargo:rustc-link-lib=dylib={lib}");
     }
     if !windows {
-        // Linux / macOS : chemin des bibliothèques gravé dans le module (pour le développement)
+        // Linux / macOS: library path embedded in the module (for development)
         println!("cargo:rustc-link-arg=-Wl,-rpath,{}", libdir.display());
     }
 }

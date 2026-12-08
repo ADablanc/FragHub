@@ -1,39 +1,39 @@
 # -*- coding: utf-8 -*-
 """
-Textes des barres de progression de la ligne de commande (même présentation que l'interface,
+Command-line progress bar texts (same layout as the interface,
 GUI/app/utils/progress_format.js).
 
-Unités envoyées par le moteur Rust avec chaque tâche (item_type) :
-- "bytes" : lecture d'un fichier ; la progression et le total sont des octets, affichés en MB ou GB et en MB/s ou GB/s ;
-- écriture des sorties : la progression compte les spectres (pourcentage et temps restant exacts) et arrive avec un
-  deuxième nombre, les octets écrits, affichés en MB ou GB et en MB/s ou GB/s ;
-- autre chose ("spectra", "molecules"...) : nombre d'éléments et éléments par seconde, comme avant.
-Unités décimales : 1 MB = 1 000 000 octets, 1 GB = 1 000 000 000 octets (comme les tailles annoncées par Zenodo).
+Units sent by the Rust engine with each task (item_type):
+- "bytes": reading a file; the progress and the total are bytes, shown in MB or GB and in MB/s or GB/s;
+- writing the outputs: the progress counts spectra (exact percentage and remaining time) and comes with a
+  second number, the bytes written, shown in MB or GB and in MB/s or GB/s;
+- anything else ("spectra", "molecules"...): number of items and items per second, as before.
+Decimal units: 1 MB = 1,000,000 bytes, 1 GB = 1,000,000,000 bytes (like the sizes shown by Zenodo).
 """
 MB = 1_000_000
 GB = 1_000_000_000
 
 
 def size_unit(total_bytes):
-    """Unité d'affichage d'une taille : GB à partir de 1 GB, MB sinon."""
+    """Display unit of a size: GB from 1 GB upward, MB otherwise."""
     return "GB" if total_bytes >= GB else "MB"
 
 
 def format_size(n_bytes, unit=None):
-    """Taille dans l'unité donnée (choisie d'après la taille si absente) : « 350.2 MB », « 1.42 GB »."""
+    """Size in the given unit (chosen from the size if missing): "350.2 MB", "1.42 GB"."""
     unit = unit or size_unit(n_bytes)
     return "{:,.2f} GB".format(n_bytes / GB) if unit == "GB" else "{:,.1f} MB".format(n_bytes / MB)
 
 
 def format_rate(bytes_per_second):
-    """Débit : « 120.4 MB/s », « 1.35 GB/s »."""
+    """Rate: "120.4 MB/s", "1.35 GB/s"."""
     return format_size(bytes_per_second) + "/s"
 
 
 def progress_texts(current, total, item_type, elapsed, written_bytes=None):
     """
-    (quantité, vitesse) d'une barre de progression : `current` / `total` dans l'unité de la tâche, `elapsed` en
-    secondes, `written_bytes` : octets écrits (étapes d'écriture), sinon None.
+    (amount, speed) of a progress bar: `current` / `total` in the unit of the task, `elapsed` in
+    seconds, `written_bytes`: bytes written (writing steps), otherwise None.
     """
     if item_type == "bytes":
         unit = size_unit(total)

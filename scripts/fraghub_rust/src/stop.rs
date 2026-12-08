@@ -1,33 +1,33 @@
 // src/stop.rs
-//! Arrêt demandé par l'utilisateur (bouton stop de l'interface, Ctrl+C dans le terminal).
+//! Stop requested by the user (stop button of the interface, Ctrl+C in the terminal).
 //!
-//! Un seul indicateur, partagé par tous les threads (`AtomicBool` : lecture et écriture sûres depuis n'importe
-//! quel thread, sans verrou, pour un coût négligeable). Toutes les boucles longues le regardent (à chaque paquet
-//! de spectres, chaque morceau de fichier lu, chaque molécule RDKit...) : l'arrêt a lieu en moins d'une seconde,
-//! quelle que soit l'étape. Avant, l'arrêt n'était vu qu'entre deux étapes ou à un appel de la barre de progression.
-//! Ce qui a déjà été écrit dans le dossier de sortie est remis comme avant le run (voir output_guard.rs).
+//! A single flag, shared by all threads (`AtomicBool`: safe reads and writes from any
+//! thread, lock-free, at negligible cost). Every long loop watches it (at each batch
+//! of spectra, each chunk of file read, each RDKit molecule...): the run stops in less than a second,
+//! whatever the step. Before, the stop was only seen between two steps or at a progress bar call.
+//! What has already been written to the output folder is restored as before the run (see output_guard.rs).
 use pyo3::exceptions::PyException;
 use pyo3::prelude::*;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-/// Message d'arrêt, attendu tel quel par FragHub.py
+/// Stop message, expected verbatim by FragHub.py
 pub const STOP_MESSAGE: &str = "Process stopped by user.";
 
 static STOP: AtomicBool = AtomicBool::new(false);
 static CTRL_C_PRESSES: AtomicUsize = AtomicUsize::new(0);
 
-/// Tests seulement : fil du test qui a remis l'indicateur à zéro (`reset_stop`). Les tests tournent en parallèle ;
-/// sans cela, un test qui demande l'arrêt faisait échouer au même moment les autres tests qui lisent un fichier ou
-/// écrivent une sortie. Un arrêt demandé n'est vu que par ce test (et par les fils qu'il attend lui-même).
-/// En dehors des tests, rien ne change.
+/// Tests only: thread of the test that reset the flag (`reset_stop`). Tests run in parallel;
+/// without this, a test requesting the stop made the other tests that read a file or write an output
+/// fail at the same moment. A requested stop is only seen by that test (and by the threads it waits for itself).
+/// Outside tests, nothing changes.
 #[cfg(test)]
 static OWNER: std::sync::Mutex<Option<std::thread::ThreadId>> = std::sync::Mutex::new(None);
 
-/// Tests seulement : à prendre par tout test qui demande l'arrêt, pour qu'ils ne se remettent pas à zéro entre eux.
+/// Tests only: to be taken by every test that requests the stop, so they do not reset each other.
 #[cfg(test)]
 pub(crate) static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// Vrai si l'arrêt a été demandé.
+/// True if the stop was requested.
 #[inline]
 pub fn requested() -> bool {
     let stop = STOP.load(Ordering::Relaxed);
@@ -36,40 +36,40 @@ pub fn requested() -> bool {
     stop
 }
 
-/// Demande l'arrêt (appelable depuis n'importe quel thread).
+/// Requests the stop (callable from any thread).
 pub fn request() {
     STOP.store(true, Ordering::Relaxed);
 }
 
-/// Erreur Python d'arrêt (même message qu'avant).
+/// Python stop error (same message as before).
 pub fn error() -> PyErr {
     PyException::new_err(STOP_MESSAGE)
 }
 
-/// `Err(arrêt)` si l'arrêt a été demandé.
+/// `Err(stop)` if the stop was requested.
 #[inline]
 pub fn check() -> PyResult<()> {
     if requested() { Err(error()) } else { Ok(()) }
 }
 
-/// Même chose pour le code qui renvoie des erreurs en texte (writers).
+/// Same thing for code that returns errors as text (writers).
 #[inline]
 pub fn check_str() -> Result<(), String> {
     if requested() { Err(STOP_MESSAGE.to_string()) } else { Ok(()) }
 }
 
-/// Erreur d'un writer convertie en erreur Python : l'arrêt reste un arrêt (et non une erreur d'écriture).
+/// Writer error converted into a Python error: a stop stays a stop (and not a write error).
 pub fn io_error(e: String) -> PyErr {
     if e == STOP_MESSAGE { error() } else { pyo3::exceptions::PyIOError::new_err(e) }
 }
 
-/// Bouton stop de l'interface : demande l'arrêt du run en cours.
+/// Stop button of the interface: requests the stop of the current run.
 #[pyfunction]
 pub fn request_stop() {
     request();
 }
 
-/// Remet l'indicateur à zéro (au début de chaque run).
+/// Resets the flag (at the start of each run).
 #[pyfunction]
 pub fn reset_stop() {
     STOP.store(false, Ordering::Relaxed);
@@ -80,17 +80,17 @@ pub fn reset_stop() {
     }
 }
 
-/// Ctrl+C dans le terminal (mode CLI) : le premier demande un arrêt propre (dossier de sortie remis comme avant le
-/// run), le deuxième arrête le programme tout de suite. À n'appeler qu'en CLI : dans l'application, Ctrl+C doit
-/// continuer d'arrêter le serveur.
+/// Ctrl+C in the terminal (CLI mode): the first one requests a clean stop (output folder restored as before the
+/// run), the second one stops the program right away. Only call in CLI: in the application, Ctrl+C must
+/// keep stopping the server.
 #[pyfunction]
 pub fn install_ctrl_c_handler() {
-    // Une seule fois par processus (une deuxième installation renvoie une erreur, sans effet)
+    // Only once per process (a second installation returns an error, without effect)
     let _ = ctrlc::set_handler(|| {
         if CTRL_C_PRESSES.fetch_add(1, Ordering::Relaxed) == 0 {
             request();
-            eprintln!("\n[FragHub] Arrêt demandé : fin de la tâche en cours et remise du dossier de sortie comme avant \
-                       le run... (Ctrl+C encore une fois pour quitter tout de suite)");
+            eprintln!("\n[FragHub] Stop requested: finishing the current task and restoring the output folder as it was before \
+                       the run... (Ctrl+C once more to quit right away)");
         } else {
             std::process::exit(130);
         }
@@ -102,8 +102,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn indicateur_partage_entre_threads() {
-        let _seul = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    fn flag_shared_between_threads() {
+        let _alone = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         reset_stop();
         assert!(check().is_ok());
         std::thread::spawn(request).join().unwrap();

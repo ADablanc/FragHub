@@ -6,13 +6,13 @@ use crate::globals_vars::{INDIGO_SMILES_CORRECTION_PATTERN, INCHIKEY_PATTERN};
 use std::fs;
 use std::path::Path;
 
-/// Orchestre le recalcul des formules et des masses à l'aide de RDKit (en C++, voir src/rdkit_native).
+/// Orchestrates the recomputation of formulas and masses with RDKit (in C++, see src/rdkit_native).
 ///
-/// Pour un développeur Python : C'est ici qu'on fait le "pont" (bridge) entre les spectres et
-/// RDKit. L'astuce cruciale est l'utilisation d'un `cache`
-/// en RAM (HashMap). Comme on croise souvent les mêmes molécules, Rust va mémoriser les résultats
-/// de RDKit pour ne jamais recalculer deux fois la même chose. C'est ce qui fait passer le
-/// temps de calcul de plusieurs heures à quelques minutes.
+/// For a Python developer: this is where the "bridge" between the spectra and
+/// RDKit is built. The crucial trick is the use of a `cache`
+/// in RAM (HashMap). Since the same molecules come up often, Rust memorizes the RDKit results
+/// so as never to compute the same thing twice. This is what brings the
+/// computation time down from several hours to a few minutes.
 pub fn process_mols(
     py: Python,
     mut spectrum_list: Vec<Spectrum>,
@@ -34,13 +34,13 @@ pub fn process_mols(
     let mut valid_list = Vec::new();
     let mut deleted_count = 0;
     let mut deleted_rows = Vec::new();
-    // Mêmes colonnes que les autres fichiers de DELETED_SPECTRUMS (DATABASE_NAME manquait)
+    // Same columns as the other DELETED_SPECTRUMS files (DATABASE_NAME was missing)
     let columns = vec!["FILENAME", "DATABASE_NAME", "FILEHASH", "PREDICTED", "SPLASH", "SPECTRUMID", "RESOLUTION", "SYNON", "IONIZATION", "MSLEVEL", "FRAGMENTATIONMETHODE", "NAME", "PRECURSORMZ", "EXACTMASS", "AVERAGEMASS", "PRECURSORTYPE", "INSTRUMENTTYPE", "INSTRUMENT", "SMILES", "INCHI", "INCHIKEY", "COLLISIONENERGY", "FORMULA", "RT", "IONMODE", "COMMENT", "ENTROPY", "CLASSYFIRE_SUPERCLASS", "CLASSYFIRE_CLASS", "CLASSYFIRE_SUBCLASS", "NPCLASS_PATHWAY", "NPCLASS_SUPERCLASS", "NPCLASS_CLASS", "NUM PEAKS", "PEAKS_LIST", "DELETION_REASON"];
 
-    // 1. Extraire les molécules uniques de manière très rapide
-    // Nouveau : inclut le PRECURSORTYPE et PRECURSORMZ pour la logique de fragmentation PY1b
-    // Calcul en parallèle (sans garder le verrou Python) : chaque spectre donne au plus une clé,
-    // calculée exactement comme avant, et l'ensemble final est le même (un ensemble n'a pas d'ordre).
+    // 1. Extract the unique molecules very quickly
+    // New: includes PRECURSORTYPE and PRECURSORMZ for the PY1b fragmentation logic
+    // Parallel computation (without holding the Python lock): each spectrum gives at most one key,
+    // computed exactly as before, and the final set is the same (a set has no order).
     let unique_mols: std::collections::HashSet<(String, String, String)> = py.allow_threads(|| {
         spectrum_list.par_iter().filter_map(|spec| {
             let inchi = spec.metadata.get("INCHI").map(|s| s.as_str()).unwrap_or("");
@@ -69,18 +69,18 @@ pub fn process_mols(
 
     if let Some(cb) = &prefix_callback { cb.call1(py, ("RDKit calculation",))?; }
 
-    // 2. Calcul RDKit : en C++ depuis Rust (src/rdkit_native).
+    // 2. RDKit computation: in C++ from Rust (src/rdkit_native).
     let total_unique = unique_mols.len();
     if let Some(cb) = &total_items_callback { cb.call1(py, (total_unique, 0))?; }
 
     let unique_mols_vec: Vec<(String, String, String)> = unique_mols.into_iter().collect();
-    // Base interne : cache RDKit (passe 1 et 2) et SMILES de secours (passe 2)
+    // Internal database: RDKit cache (passes 1 and 2) and fallback SMILES (pass 2)
     let state = crate::global_state::STATE.read().unwrap();
     let db = &state.compound_db;
     let mut cache = run_rdkit(py, unique_mols_vec, &progress_callback, db)?;
 
     // ==========================================
-    // LOGIQUE DE RETRAITEMENT (Fallback PubChem)
+    // REPROCESSING LOGIC (PubChem fallback)
     // ==========================================
     if let Some(cb) = &prefix_callback { cb.call1(py, ("Checking failures & fallback PubChem (Pass 2)...",))?; }
 
@@ -117,9 +117,9 @@ pub fn process_mols(
         }
 
         if !is_valid {
-            // RDKit a échoué. Premier secours (option 3) : le SMILES du spectre, quand c'est son InChI qui a été
-            // calculée et qu'il a aussi un SMILES. Il est calculé dans la passe 2 ; s'il échoue lui aussi, le SMILES
-            // de la base (ci-dessous) est pris à la place, comme avant.
+            // RDKit failed. First fallback (option 3): the spectrum's SMILES, when its InChI was the one
+            // computed and it also has a SMILES. It is computed in pass 2; if it fails too, the database
+            // SMILES (below) is used instead, as before.
             if used_inchi && !smiles.trim().is_empty() && smiles != "nan" {
                 let own_smiles = INDIGO_SMILES_CORRECTION_PATTERN.replace_all(&smiles, "").to_string();
                 if !own_smiles.trim().is_empty() {
@@ -127,7 +127,7 @@ pub fn process_mols(
                     spec.metadata.insert(FALLBACK_OWN_SMILES.to_string(), own_smiles);
                 }
             }
-            // Second secours : le SMILES de la base, trouvé par l'INCHIKEY.
+            // Second fallback: the database SMILES, found through the INCHIKEY.
             let inchikey = spec.metadata.get("INCHIKEY").cloned().unwrap_or_default();
             if INCHIKEY_PATTERN.is_match(&inchikey) {
                 if let Some(loc) = db.locate(&inchikey) {
@@ -150,7 +150,7 @@ pub fn process_mols(
         let unique_mols_vec2: Vec<(String, String, String)> = unique_mols_pass2.into_iter().collect();
         let cache2 = run_rdkit(py, unique_mols_vec2, &progress_callback, db)?;
         
-        // Fusion du second cache dans le premier
+        // Merge the second cache into the first
         cache.extend(cache2);
     }
     // ==========================================
@@ -158,7 +158,7 @@ pub fn process_mols(
     if let Some(cb) = &prefix_callback { cb.call1(py, ("applying RDKit results to all spectra...",))?; }
     if let Some(cb) = &total_items_callback { cb.call1(py, (total, 0))?; }
 
-    // 3. Appliquer les résultats en Rust à vitesse maximale
+    // 3. Apply the results in Rust at full speed
     for (i, mut spec) in spectrum_list.into_iter().enumerate() {
         let inchi = spec.metadata.get("INCHI").cloned().unwrap_or_default();
         let smiles = spec.metadata.get("SMILES").cloned().unwrap_or_default();
@@ -180,8 +180,8 @@ pub fn process_mols(
             "".to_string()
         };
 
-        // Secours quand le calcul de la molécule du spectre a échoué (passe 2) : SMILES du spectre s'il a donné un
-        // résultat, sinon SMILES de la base (qui remplace alors le SMILES du spectre dans la sortie, comme avant).
+        // Fallback when the computation of the spectrum's molecule failed (pass 2): the spectrum's SMILES if it gave a
+        // result, otherwise the database SMILES (which then replaces the spectrum's SMILES in the output, as before).
         let own = spec.metadata.remove(FALLBACK_OWN_SMILES);
         let from_db = spec.metadata.remove("FALLBACK_SMILES_PY1");
         let computed = |mol: &str| cache.get(&format!("{}|{}|{}", mol, precursortype, precursormz_str))
@@ -205,7 +205,7 @@ pub fn process_mols(
             }
         }
 
-        // Vérification finale
+        // Final check
         let final_ik = spec.metadata.get("INCHIKEY").cloned().unwrap_or_default();
         let final_em = spec.metadata.get("EXACTMASS").cloned().unwrap_or_default();
         
@@ -235,16 +235,16 @@ pub fn process_mols(
 
     deletion_report.no_smiles_no_inchi_no_inchikey += deleted_count;
 
-    // Écriture des suppressions si besoin
+    // Writing the deletions if needed
     if !deleted_rows.is_empty() {
         let del_dir = Path::new(output_directory).join("DELETED_SPECTRUMS");
         fs::create_dir_all(&del_dir).unwrap_or_default();
         let file_path = del_dir.join("deleted_no_inchi_smiles_inchikey_after_re_calculation.csv");
 
-        // On preserve l'historique des runs precedents (mode append, sans reset_updates) :
-        // si le fichier existe deja, on ajoute les lignes a la suite au lieu de l'ecraser.
+        // Keep the history of previous runs (append mode, without reset_updates):
+        // if the file already exists, append the rows instead of overwriting it.
         let is_append = update && file_path.exists();
-        // Noté avant écriture : remis comme avant si le run s'arrête (output_guard.rs)
+        // Recorded before writing: restored as before if the run stops (output_guard.rs)
         crate::output_guard::prepare(&file_path, is_append).unwrap();
         let file = std::fs::OpenOptions::new().write(true).create(true).append(is_append).truncate(!is_append).open(&file_path).unwrap();
         let mut wtr = csv::WriterBuilder::new().delimiter(b'\t').has_headers(!is_append).from_writer(file);
@@ -261,20 +261,20 @@ pub fn process_mols(
 }
 
 
-/// Clé provisoire : SMILES du spectre à essayer quand son InChI n'a pas pu être calculée (retirée avant l'écriture).
+/// Temporary key: the spectrum's SMILES to try when its InChI could not be computed (removed before writing).
 const FALLBACK_OWN_SMILES: &str = "FALLBACK_SMILES_OWN";
 
-/// Secours retenu pour un spectre dont la molécule n'a pas pu être calculée.
+/// Fallback chosen for a spectrum whose molecule could not be computed.
 #[derive(Debug, PartialEq)]
 enum Fallback {
-    /// SMILES du spectre (son InChI avait échoué) : la colonne SMILES du spectre est gardée.
+    /// The spectrum's SMILES (its InChI had failed): the spectrum's SMILES column is kept.
     OwnSmiles(String),
-    /// SMILES de la base interne : il remplace le SMILES du spectre.
+    /// SMILES from the internal database: it replaces the spectrum's SMILES.
     DatabaseSmiles(String),
 }
 
-/// Ordre des secours : le SMILES du spectre s'il a été calculé, sinon le SMILES de la base (gardé même s'il a
-/// échoué, comme avant : le spectre est alors supprimé à la vérification finale).
+/// Fallback order: the spectrum's SMILES if it was computed, otherwise the database SMILES (kept even if it
+/// failed, as before: the spectrum is then deleted at the final check).
 fn choose_fallback(own: Option<String>, from_db: Option<String>, computed: impl Fn(&str) -> bool) -> Option<Fallback> {
     match own {
         Some(s) if computed(&s) => Some(Fallback::OwnSmiles(s)),
@@ -282,11 +282,11 @@ fn choose_fallback(own: Option<String>, from_db: Option<String>, computed: impl 
     }
 }
 
-/// Calcule les molécules avec RDKit et renvoie le dictionnaire "molécule|adduit|m/z" -> résultats.
-/// Calcul en C++ (src/rdkit_native), réparti sur tous les cœurs.
-/// Masses calculées par RDKit (EXACTMASS, AVERAGEMASS) : écrites avec 8 décimales au plus. La somme des masses des
-/// atomes donnait parfois « 893.1832885220006 » ou « 893.6960000000009 ». Les autres valeurs (InChI, SMILES,
-/// formule...) et une masse illisible sont rendues telles quelles.
+/// Computes the molecules with RDKit and returns the "molecule|adduct|m/z" -> results dictionary.
+/// Computation in C++ (src/rdkit_native), spread over all cores.
+/// Masses computed by RDKit (EXACTMASS, AVERAGEMASS): written with at most 8 decimals. The sum of the atom
+/// masses sometimes gave "893.1832885220006" or "893.6960000000009". The other values (InChI, SMILES,
+/// formula...) and an unreadable mass are returned as-is.
 fn computed_mass_text(key: &str, value: &str) -> String {
     if key == "EXACTMASS" || key == "AVERAGEMASS" {
         if let Ok(mass) = value.parse::<f64>() {
@@ -312,30 +312,30 @@ mod tests {
     use super::*;
 
     #[test]
-    fn secours_smiles_du_spectre_avant_la_base() {
+    fn fallback_spectrum_smiles_before_database() {
         let ok = |m: &str| m == "CCO" || m == "OCC";
-        // InChI en échec, SMILES du spectre calculé : il est pris, même si la base a un SMILES
+        // InChI failed, spectrum SMILES computed: it is used, even if the database has a SMILES
         assert_eq!(choose_fallback(Some("CCO".into()), Some("OCC".into()), ok), Some(Fallback::OwnSmiles("CCO".into())));
-        // SMILES du spectre en échec lui aussi : SMILES de la base
+        // Spectrum SMILES failed too: database SMILES
         assert_eq!(choose_fallback(Some("C1CC".into()), Some("OCC".into()), ok), Some(Fallback::DatabaseSmiles("OCC".into())));
-        // Pas de SMILES dans le spectre : la base, comme avant l'option 3
+        // No SMILES in the spectrum: the database, as before option 3
         assert_eq!(choose_fallback(None, Some("OCC".into()), ok), Some(Fallback::DatabaseSmiles("OCC".into())));
-        // Secours de la base gardé même en échec (le spectre sera supprimé à la vérification finale, comme avant)
+        // Database fallback kept even when it fails (the spectrum will be deleted at the final check, as before)
         assert_eq!(choose_fallback(None, Some("X".into()), ok), Some(Fallback::DatabaseSmiles("X".into())));
-        // Rien à essayer
+        // Nothing to try
         assert_eq!(choose_fallback(Some("C1CC".into()), None, ok), None);
         assert_eq!(choose_fallback(None, None, ok), None);
     }
 
     #[test]
-    fn masses_calculees_huit_decimales_au_plus() {
-        // Valeurs réelles (MoNA022203, 2-Hydroxycyclohexane-1-carboxyl-CoA)
+    fn computed_masses_at_most_eight_decimals() {
+        // Real values (MoNA022203, 2-Hydroxycyclohexane-1-carboxyl-CoA)
         assert_eq!(computed_mass_text("EXACTMASS", "893.1832885220006"), "893.18328852");
         assert_eq!(computed_mass_text("AVERAGEMASS", "893.6960000000009"), "893.696");
-        // Déjà courtes : inchangées
+        // Already short: unchanged
         assert_eq!(computed_mass_text("EXACTMASS", "194.08037556"), "194.08037556");
         assert_eq!(computed_mass_text("AVERAGEMASS", "194.194"), "194.194");
-        // Masse illisible, et autres champs (même s'ils ressemblent à un nombre) : rendus tels quels
+        // Unreadable mass, and other fields (even if they look like a number): returned as-is
         assert_eq!(computed_mass_text("EXACTMASS", "nan"), "nan");
         assert_eq!(computed_mass_text("EXACTMASS", ""), "");
         assert_eq!(computed_mass_text("FORMULA", "893.1832885220006"), "893.1832885220006");

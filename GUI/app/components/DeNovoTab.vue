@@ -59,7 +59,7 @@ import { useNumberFields } from '~/composables/useNumberFields'
 
 const parameters = useState('parameters')
 
-// Initialisation des valeurs par défaut si elles n'existent pas
+// Initialize the default values if they do not exist
 const initDefaults = () => {
   if (parameters.value.calculate_de_novo === undefined) {
     parameters.value.calculate_de_novo = 0.0
@@ -71,6 +71,6 @@ const initDefaults = () => {
 
 initDefaults()
 
-// Tolérance : virgule décimale acceptée ; saisie invalide signalée, jamais envoyée au serveur (avant : 0 ppm)
+// Tolerance: decimal comma accepted; invalid input flagged, never sent to the server (previously: 0 ppm)
 const { texts, update, errorOf } = useNumberFields(['de_novo_ppm_tolerance'])
 </script>

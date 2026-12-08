@@ -3,12 +3,12 @@
 use once_cell::sync::Lazy;
 use regex::Regex;
 
-/// Expressions régulières compilées une seule fois pour tout le programme.
+/// Regular expressions compiled only once for the whole program.
 ///
-/// Pour un développeur Python : Si vous utilisez `re.match()` ou compilez une regex à l'intérieur
-/// d'une boucle Python, cela ralentit tout. Ici, on utilise `Lazy` pour compiler chaque Regex 
-/// au tout premier appel, puis on les garde en RAM. C'est l'un des secrets des 
-/// performances exceptionnelles de ce parseur natif.
+/// For a Python developer: If you use `re.match()` or compile a regex inside
+/// a Python loop, it slows everything down. Here, `Lazy` is used to compile each Regex 
+/// on the very first call, then they are kept in RAM. It is one of the secrets of the 
+/// outstanding performance of this native parser.
 
 // =================================================== REGEX PATTERN ====================================================
 
@@ -20,8 +20,8 @@ pub static METADATA_STRIP_VALUE_PATTERN: Lazy<Regex> = Lazy::new(|| Regex::new(r
 
 pub static METADATA_FIELDS_NAME_PATTERN: Lazy<Regex> = Lazy::new(|| Regex::new(r"^[\W_]+|[\W_]+$").unwrap());
 
-// Après « = », seulement des espaces ou tabulations (avant : \s*, qui passait aussi la fin de ligne : un champ
-// vide "KEY=" prenait la ligne suivante comme valeur, et ce champ suivant était perdu).
+// After "=", only spaces or tabs (before: \s*, which also crossed the end of line: an empty field
+// "KEY=" took the next line as its value, and that next field was lost).
 pub static METADATA_PATTERN_MGF: Lazy<Regex> = Lazy::new(|| Regex::new(r"([^:\n]*?)=[ \t]*([^\n]*)(?:\n|$)").unwrap());
 
 pub static METADATA_PATTERN_MSP: Lazy<Regex> = Lazy::new(|| Regex::new(r"([^:]*):(?: )?([^\n]*)(?:\n|$)").unwrap());
@@ -30,14 +30,14 @@ pub static COMPUTED_PATTERN: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)compute
 
 pub static COMMENT_PATTERN: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)comment.*").unwrap());
 
-/// Un pic d'une liste MSP ou MGF : m/z (groupe 1 ou 2), puis intensité (groupe 3). Lire avec `peak_pairs`.
-/// - Groupe 1 : m/z écrit avec un point (ou entier). C'est le motif d'origine, inchangé.
-/// - Groupe 2 : m/z écrit avec une virgule décimale (« 56,0495 20 »). L'intensité doit alors suivre sur la même
-///   ligne, après un espace, une tabulation ou « : ». Avant, la virgule n'était acceptée que dans l'intensité :
-///   aucun pic de ces spectres n'était lu, et ils étaient supprimés (« peaks list is empty »).
+/// A peak of an MSP or MGF list: m/z (group 1 or 2), then intensity (group 3). Read with `peak_pairs`.
+/// - Group 1: m/z written with a point (or integer). This is the original pattern, unchanged.
+/// - Group 2: m/z written with a decimal comma ("56,0495 20"). The intensity must then follow on the same
+///   line, after a space, a tab or ":". Before, the comma was only accepted in the intensity:
+///   no peak of these spectra was read, and they were deleted ("peaks list is empty").
 pub static PEAK_LIST_SPLIT_PATTERN: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?:^|\n)(?:(-?\d+\.?\d*(?:[Ee][+-]?\d+)?)(?:\s+|:)|(-?\d+,\d+(?:[Ee][+-]?\d+)?)(?:[ \t]+|:))(-?\d+[.,]?\d*(?:[Ee][+-]?\d+)?)").unwrap());
 
-/// Pics d'une liste MSP ou MGF : couples (m/z, intensité) tels qu'ils sont écrits (virgule décimale comprise).
+/// Peaks of an MSP or MGF list: (m/z, intensity) pairs as written (decimal comma included).
 pub fn peak_pairs<'t>(text: &'t str) -> impl Iterator<Item = (&'t str, &'t str)> + 't {
     PEAK_LIST_SPLIT_PATTERN.captures_iter(text).filter_map(|c| {
         let mz = c.get(1).or_else(|| c.get(2))?;
@@ -49,10 +49,10 @@ pub static PEAK_LIST_JSON_PATTERN: Lazy<Regex> = Lazy::new(|| Regex::new(r"(-?\d
 
 pub static SUB_FIELDS_PATTERN: Lazy<Regex> = Lazy::new(|| Regex::new(r#"(\S+?)="([^"]*)"|"(\w+?)=([^"]*)"|"([^"]*?)=([^"]*)"|(\S+?)=(\d+(?:[.,]\d*)?)|(\S+?)=(.*?)(?:;|\n|$)"#).unwrap());
 
-// Version corrigée (Greedy, identique à Python) : Pour le MGF (Même chose, on remet [\s\S]* et le =)
+// Fixed version (Greedy, identical to Python): For MGF (Same thing, [\s\S]* and the = are put back)
 pub static METADATA_PEAK_LIST_SPLIT_PATTERN_MGF: Lazy<Regex> = Lazy::new(|| Regex::new(r"([\s\S]*=.*[0-9]*\n)((?:(?:-?\d+[.,]?\d*(?:[Ee][+-]?\d+)?)(?:\s+|:)(?:-?\d+[.,]?\d*(?:[Ee][+-]?\d+)?).*(?:\n|$))*)").unwrap());
 
-// Version corrigée (Greedy, identique à Python) : Pour le MSP (On remet [\s\S]* au début et on supprime (?s))
+// Fixed version (Greedy, identical to Python): For MSP ([\s\S]* is put back at the start and (?s) is removed)
 pub static METADATA_PEAK_LIST_SPLIT_PATTERN_MSP: Lazy<Regex> = Lazy::new(|| Regex::new(r"([\s\S]*:.*[0-9]*\n)((?:(?:-?\d+[.,]?\d*(?:[Ee][+-]?\d+)?)(?:\s+|:)(?:-?\d+[.,]?\d*(?:[Ee][+-]?\d+)?).*(?:\n|$))*)").unwrap());
 
 // ======================================
@@ -61,7 +61,7 @@ pub static METADATA_PEAK_LIST_SPLIT_PATTERN_MSP: Lazy<Regex> = Lazy::new(|| Rege
 
 pub static INDIGO_SMILES_CORRECTION_PATTERN: Lazy<Regex> = Lazy::new(|| Regex::new(r"\|[\s\S]*").unwrap());
 
-pub static SUB_SIGNE_END_ADDUCT_PATTERN: Lazy<Regex> = Lazy::new(|| Regex::new(r"(\-|\+)$").unwrap());
+pub static SUB_SIGN_END_ADDUCT_PATTERN: Lazy<Regex> = Lazy::new(|| Regex::new(r"(\-|\+)$").unwrap());
 
 pub static SUB_ADDUCT_PATTERN: Lazy<Regex> = Lazy::new(|| Regex::new(r"\(|\)|(.*\[)|(\]([\d\+\-\*]*)?)").unwrap());
 
@@ -73,113 +73,113 @@ pub static IONMODE_POS_PATTERN: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)^p|^
 
 pub static IONMODE_NEG_PATTERN: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)^n|^\-|^neg").unwrap());
 
-// Mot positive / negative ailleurs dans le texte (ex. "ESI Positive"), utilisé si le début du texte ne dit rien
+// Word positive / negative elsewhere in the text (e.g. "ESI Positive"), used if the start of the text says nothing
 pub static IONMODE_POS_WORD_PATTERN: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)\bpos(?:itive)?\b").unwrap());
 
 pub static IONMODE_NEG_WORD_PATTERN: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)\bneg(?:ative)?\b").unwrap());
 
-// Charge écrite après le "]" d'un adduit : "+", "2-", "--", "+*"…
+// Charge written after the "]" of an adduct: "+", "2-", "--", "+*"…
 pub static ADDUCT_CHARGE_PATTERN: Lazy<Regex> = Lazy::new(|| Regex::new(r"^(?:\d*[+\-]+|[+\-]+\d*)\*?$").unwrap());
 
-// Clés internes : jamais écrites dans les sorties (CSV, JSON, MSP et fichiers de suppression utilisent
-// des listes de colonnes fixes), comme les clés TREE_* de l'arbre des instruments.
-/// Toutes les lignes "Synon:" d'un spectre (le champ SYNON ne garde que la dernière) : sert à la détection in silico.
+// Internal keys: never written to the outputs (CSV, JSON, MSP and deletion files use
+// fixed column lists), like the TREE_* keys of the instrument tree.
+/// All the "Synon:" lines of a spectrum (the SYNON field keeps only the last one): used for in silico detection.
 pub const ALL_SYNONS_KEY: &str = "ALL_SYNONS";
-/// Bases d'origine d'un spectre gardé par le dédoublonnage, quand ses doublons venaient d'autres bases (rapport UpSet).
+/// Source databases of a spectrum kept by deduplication, when its duplicates came from other databases (UpSet report).
 pub const ALL_DATABASE_NAMES_KEY: &str = "ALL_DATABASE_NAMES";
-/// Séparateur des listes internes ci-dessus (caractère de contrôle, absent des fichiers).
+/// Separator of the internal lists above (control character, absent from the files).
 pub const INTERNAL_LIST_SEP: &str = "\u{1f}";
-/// Nom du fichier d'entrée lu par FragHub. FILENAME, lui, garde le nom du fichier de la base d'origine
-/// quand le spectre en donne un (MGF MSnLib "FILENAME=…mzML", MGF GNPS "FILENAME=…mgf", GNPS JSON
-/// "source_file"...), sinon le nom du fichier d'entrée. Les règles qui reconnaissent un fichier à son
-/// nom (spectres GC "_GC", bibliothèques in silico...) lisent celui-ci : voir input_filename().
+/// Name of the input file read by FragHub. FILENAME, on the other hand, keeps the file name of the source database
+/// when the spectrum gives one (MSnLib MGF "FILENAME=…mzML", GNPS MGF "FILENAME=…mgf", GNPS JSON
+/// "source_file"...), otherwise the input file name. The rules that recognize a file by its
+/// name (GC spectra "_GC", in silico libraries...) read this one: see input_filename().
 pub const INPUT_FILENAME_KEY: &str = "INPUT_FILENAME";
-/// Clé interne (jamais écrite) : autres champs qui décrivent l'instrument, réunis bout à bout
-/// (key_to_convert.csv : mass analyzer, chromatography type, sample introduction, source introduction).
-/// Lue par normalize_instruments_and_resolution pour reconnaître l'instrument, puis retirée.
+/// Internal key (never written): other fields describing the instrument, concatenated
+/// (key_to_convert.csv: mass analyzer, chromatography type, sample introduction, source introduction).
+/// Read by normalize_instruments_and_resolution to recognize the instrument, then removed.
 pub const INSTRUMENT_HINTS_KEY: &str = "INSTRUMENT_HINTS";
-/// Clé interne (jamais écrite) : champs qui peuvent dire qu'un spectre est in silico sans être gardés,
-/// réunis bout à bout (key_to_convert.csv : origin, analytical method et ses variantes mal saisies dans MoNA ;
-/// JSON MoNA : tags, bibliothèque et autres noms du composé, voir json_parser.rs).
-/// Lue par normalize_predicted avec le motif fort seulement (IN_SILICO_STRONG_PATTERN), puis retirée.
+/// Internal key (never written): fields that may say a spectrum is in silico without being kept,
+/// concatenated (key_to_convert.csv: origin, analytical method and its misspelled variants in MoNA;
+/// MoNA JSON: tags, library and other compound names, see json_parser.rs).
+/// Read by normalize_predicted with the strong pattern only (IN_SILICO_STRONG_PATTERN), then removed.
 pub const IN_SILICO_HINTS_KEY: &str = "IN_SILICO_HINTS";
 
-/// Nom du fichier d'entrée d'un spectre (INPUT_FILENAME), ou FILENAME s'il manque.
+/// Input file name of a spectrum (INPUT_FILENAME), or FILENAME if missing.
 pub fn input_filename(metadata: &std::collections::HashMap<String, String>) -> &str {
     metadata.get(INPUT_FILENAME_KEY).or_else(|| metadata.get("FILENAME")).map(|s| s.as_str()).unwrap_or("")
 }
 
-// Préfixe "InChI=" éventuel (y compris doublé, ex. "InChI=InChI=1S/...", vu dans MoNA), remplacé par un seul "InChI=".
+// Optional "InChI=" prefix (including doubled, e.g. "InChI=InChI=1S/...", seen in MoNA), replaced by a single "InChI=".
 pub static REPAIR_INCHI_PATTERN: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)^\s*(?:inchi=)*").unwrap());
 
-// Match inchi : la valeur doit COMMENCER par "InChI=1S/..." ou "1S/..." (préfixe absent).
-// Ancré au début : un SMILES ne peut pas commencer par un chiffre, et un SMILES stéréo
-// contenant "/C/" n'est plus confondu avec un InChI.
+// Match inchi: the value must START with "InChI=1S/..." or "1S/..." (missing prefix).
+// Anchored at the start: a SMILES cannot start with a digit, and a stereo SMILES
+// containing "/C/" is no longer confused with an InChI.
 pub static INCHI_PATTERN: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)^\s*(?:InChI=)*1S?/\S+").unwrap());
-/// InChI complet et seul : version, couche formule (lettres, chiffres, points), puis couches sans espace.
-/// "InChI=1S/C10H13N5O5/c... [M-H]-" (InChI suivi d'un adduit, GNPS INCHI_AUX) ne passe pas.
+/// Complete InChI alone: version, formula layer (letters, digits, dots), then layers without spaces.
+/// "InChI=1S/C10H13N5O5/c... [M-H]-" (InChI followed by an adduct, GNPS INCHI_AUX) does not pass.
 pub static INCHI_STRICT_PATTERN: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)^\s*(?:InChI=)?1S?/[A-Z0-9.]+(?:/\S*)*\s*$").unwrap());
 
 // Match smiles
 pub static SMILES_PATTERN: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)[^J][a-z0-9@+\-\[\]\(\)\\/%=#$]{6,}").unwrap());
 
-// Match inchikey complet (XXXXXXXXXXXXXX-YYYYYYYYYY-Z) ou court (14 majuscules), valeur ENTIÈRE uniquement.
-// Ancré des deux côtés : un SMILES contenant 14 lettres consécutives (chaîne alkyle C14+) n'est plus reconnu.
-// À n'utiliser que sur le champ INCHIKEY lui-même (une forme courte seule reste ambiguë, ex. tétradécane "CCCCCCCCCCCCCC").
+// Match full inchikey (XXXXXXXXXXXXXX-YYYYYYYYYY-Z) or short one (14 upper-case letters), WHOLE value only.
+// Anchored on both sides: a SMILES containing 14 consecutive letters (C14+ alkyl chain) is no longer recognized.
+// To be used only on the INCHIKEY field itself (a short form alone stays ambiguous, e.g. tetradecane "CCCCCCCCCCCCCC").
 pub static INCHIKEY_PATTERN: Lazy<Regex> = Lazy::new(|| Regex::new(r"^\s*(?:(?i:[A-Z]{14}-[A-Z]{10}-[A-Z])|[A-Z]{14})\s*$").unwrap());
 
-// Match inchikey complet uniquement. Sert à détecter un InChIKey rangé dans un AUTRE champ (SMILES, INCHI),
-// où la forme courte serait indiscernable d'un SMILES purement carboné.
+// Match full inchikey only. Used to detect an InChIKey stored in ANOTHER field (SMILES, INCHI),
+// where the short form would be indistinguishable from a pure-carbon SMILES.
 pub static INCHIKEY_FULL_PATTERN: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)^\s*[A-Z]{14}-[A-Z]{10}-[A-Z]\s*$").unwrap());
 
-// Termes qui signalent un spectre prédit (in silico). Testés sur COMMENT (après retrait des formulations
-// de IN_SILICO_EXCLUDE_PATTERN), et sur FILENAME + NAME.
-// (Ancien terme "Annotation\.level\.3" retiré : il ne reconnaissait rien, et chez MassBank "Annotation level-3"
-//  désigne la confiance de l'identification d'un spectre expérimental.)
+// Terms that flag a predicted (in silico) spectrum. Tested on COMMENT (after removing the phrasings
+// of IN_SILICO_EXCLUDE_PATTERN), and on FILENAME + NAME.
+// (Old term "Annotation\.level\.3" removed: it recognized nothing, and at MassBank "Annotation level-3"
+//  denotes the identification confidence of an experimental spectrum.)
 //
-// Outils qui GÉNÈRENT des spectres (CFM-ID, QCEIMS, NEIMS, MassFormer, ICEBERG, SCARF, 3DMolMS, GRAFF-MS, FraGNNet) et
-// bibliothèques in silico (ISDB, LipidBlast) : reconnus en mots entiers ("_" et "-" comptent comme séparateurs, pour
-// "UNPD_ISDB_R_p01.mgf"), sinon "ISDB" se trouverait au milieu d'InChIKeys (ex. "...-GOSISDBHSA-N").
-// ICEBERG et SCARF : en majuscules seulement (sinon "iceberg lettuce" dans un nom de composé).
-// Volontairement ABSENTS : SIRIUS, MS-FINDER, MetFrag, MAGMa, CSI:FingerID. Ce sont des outils d'IDENTIFICATION, cités
-// dans les commentaires de spectres expérimentaux (MassBank "PROPOSED_COMPOUND SIRIUS", MoNA "MSFinder used to
+// Tools that GENERATE spectra (CFM-ID, QCEIMS, NEIMS, MassFormer, ICEBERG, SCARF, 3DMolMS, GRAFF-MS, FraGNNet) and
+// in silico libraries (ISDB, LipidBlast): recognized as whole words ("_" and "-" count as separators, for
+// "UNPD_ISDB_R_p01.mgf"), otherwise "ISDB" would be found in the middle of InChIKeys (e.g. "...-GOSISDBHSA-N").
+// ICEBERG and SCARF: upper case only (otherwise "iceberg lettuce" in a compound name).
+// Deliberately ABSENT: SIRIUS, MS-FINDER, MetFrag, MAGMa, CSI:FingerID. These are IDENTIFICATION tools, mentioned
+// in the comments of experimental spectra (MassBank "PROPOSED_COMPOUND SIRIUS", MoNA "MSFinder used to
 // identify", GNPS "sirius atomic difference").
 pub static IN_SILICO_PATTERN: Lazy<Regex> = Lazy::new(|| Regex::new(&format!(
     r"(?i)in.silico|insilico|predicted|theoretical|{}", IN_SILICO_TOOLS
 )).unwrap());
 
-// Un numéro de version collé au nom est accepté ("LipidBlast2022_006705", identifiant MoNA ; "CFMID4") ;
-// une lettre collée ne l'est pas (avant : ni lettre ni chiffre).
+// A version number attached to the name is accepted ("LipidBlast2022_006705", MoNA identifier; "CFMID4");
+// an attached letter is not (before: neither letter nor digit).
 const IN_SILICO_TOOLS: &str =
     r"(?:^|[^a-z0-9])(?:cfm.?id|qce?ims|qcxms|neims|massformer|3dmolms|graff.?ms|fragnnet|isdb|lipidblast|(?-i:ICEBERG|SCARF))(?:[^a-z]|$)";
 
-// Formulations qui contiennent "predicted" ou "theoretical" sans dire que le SPECTRE est prédit :
-// retirées du texte avant le test (le moteur de regex de Rust n'a pas de "sauf si suivi de").
+// Phrasings that contain "predicted" or "theoretical" without saying that the SPECTRUM is predicted:
+// removed from the text before the test (the Rust regex engine has no "unless followed by").
 // - "predicted rt rp=…", "predicted rt hilic=…", "predicted retention time", "predicted RI", "predicted CCS" (MoNA)
 // - "predicted molecular formula SIRIUS" (GNPS)
-// - "Annotation Predicted", "origin=MassBank; Predicted" : annotation des pics prédite (MassBank)
-// - "theoretical m/z …, mass diff … (… ppm)" : m/z théorique d'une annotation (MoNA)
-// - clauses d'IDENTIFICATION d'un spectre mesuré, qui citent les outils utilisés pour proposer un composé :
+// - "Annotation Predicted", "origin=MassBank; Predicted": predicted peak annotation (MassBank)
+// - "theoretical m/z …, mass diff … (… ppm)": theoretical m/z of an annotation (MoNA)
+// - IDENTIFICATION clauses of a measured spectrum, which mention the tools used to propose a compound:
 //   "PROPOSED_COMPOUND CFM-ID:MsfinderDB 1", "PROPOSED_MF SIRIUS5_Zodiac", "Proposed by SIRIUS5_Confidence",
 //   "Supported by CFM-ID:MsfinderDB (Ranking 1), MS-FINDER:…", "Similarity by SIMILARITY:GNPS" (MassBank),
-//   "annotation=MS-FINDER ver 3" (MoNA), "identified trough in silico generated spectrum" (MoNA, dans NAME).
-//   Retirées jusqu'au prochain ";" (ou guillemet / parenthèse) : CFM-ID reste reconnu quand il décrit l'origine du spectre.
+//   "annotation=MS-FINDER ver 3" (MoNA), "identified trough in silico generated spectrum" (MoNA, in NAME).
+//   Removed up to the next ";" (or quote / parenthesis): CFM-ID is still recognized when it describes the origin of the spectrum.
 pub static IN_SILICO_EXCLUDE_PATTERN: Lazy<Regex> = Lazy::new(|| Regex::new(
     r#"(?i)predicted\s+(?:rt|retention|ri\b|ccs|collision.cross.section|molecular\s+formula|formula)|annotation\s+predicted|origin=massbank;\s*predicted|theoretical\s+(?:m/z|mz|mass|exact\s+mass|precursor)|proposed_(?:compound|mf)\s+[^;"]*|(?:proposed|supported|similarity)\s+by\s+[^;")]*|annotation\s*=\s*[^;"]*|identified\s+(?:through|trough|thru|via|by|using|with)\s+(?:an?\s+)?in.silico"#
 ).unwrap());
 
-// Marqueurs sans ambiguïté, cherchés aussi dans INSTRUMENTTYPE (ex. LipidBlast : "in-silico QTOF").
-// Pas "predicted" ni "theoretical" dans ce champ : trop ambigus.
-// Les noms d'outils de prédiction y sont aussi cherchés (MoNA : "Instrument_type: QCEIMS").
+// Unambiguous markers, also searched in INSTRUMENTTYPE (e.g. LipidBlast: "in-silico QTOF").
+// Not "predicted" nor "theoretical" in this field: too ambiguous.
+// Prediction tool names are also searched there (MoNA: "Instrument_type: QCEIMS").
 pub static IN_SILICO_STRONG_PATTERN: Lazy<Regex> = Lazy::new(|| Regex::new(&format!(
     r"(?i)in.silico|insilico|{}", IN_SILICO_TOOLS
 )).unwrap());
 
-// Temps de rétention + unité. Les unités LONGUES sont testées avant les courtes : sinon "12 ms" était lu comme
-// "12 m" (minutes). Un nombre sans unité ne correspond pas : il reste tel quel (minutes par défaut).
+// Retention time + unit. LONG units are tested before short ones: otherwise "12 ms" was read as
+// "12 m" (minutes). A number without unit does not match: it stays as is (minutes by default).
 pub static RETENTION_TIME_PATTERN: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)(-?\d+[.,]?\d*(?:[Ee][+-]?\d+)?)(?:\W)?(milliseconds|millisecond|ms|minutes|minute|min|m|seconds|second|sec|s)(?:\W)?").unwrap());
 
-// Regex optimisée pour capturer les modes d'ionisation avec détection des limites de mots (\b)
+// Optimized regex to capture the ionization modes with word boundary detection (\b)
 pub static IONIZATION_MODE_PATTERN: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)\b(APCI|ACPI|APPI|EI|ESI|FAB|MALDI)\b").unwrap());
 
 pub static EMPTY_PATTERN: Lazy<Regex> = Lazy::new(|| {
@@ -189,57 +189,57 @@ pub static EMPTY_PATTERN: Lazy<Regex> = Lazy::new(|| {
 // =====================================
 
 // ======================================================================================================================
-// VARIABLES AJOUTÉES CÔTÉ RUST (N'existaient pas dans globals_vars.py)
+// VARIABLES ADDED ON THE RUST SIDE (Did not exist in globals_vars.py)
 // ======================================================================================================================
 
-// Spectre GC (ou EI, ionisation électronique, en masse nominale et sans adduit) : "GC" ou "EI" en MOTS ENTIERS
-// dans le type d'instrument ("GC-EI-TOF", "EI-B", "EI-EBEB", "GC-APCI-QTOF"…).
-/// Ionisation chimique NÉGATIVE (GC-NCI, ECNI...) : ions négatifs, exception à la règle « GC = positif ».
+// GC spectrum (or EI, electron ionization, nominal mass and no adduct): "GC" or "EI" as WHOLE WORDS
+// in the instrument type ("GC-EI-TOF", "EI-B", "EI-EBEB", "GC-APCI-QTOF"…).
+/// NEGATIVE chemical ionization (GC-NCI, ECNI...): negative ions, exception to the "GC = positive" rule.
 pub static NEGATIVE_CI_PATTERN: Lazy<Regex> = Lazy::new(|| Regex::new(
     r"(?i)\b(?:NCI|ECNI|NICI|ENCI)\b|negative[\s_-]*(?:ion[\s_-]*)?chemical[\s_-]*ionization|electron[\s_-]*capture[\s_-]*(?:negative[\s_-]*)?ionization"
 ).unwrap());
 
 pub static GC_PATTERN: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)\b(?:GC|EI)\b").unwrap());
 
-/// Règle UNIQUE « ce spectre est-il GC ? », utilisée partout (normalisation de l'adduit, contrôle de l'adduit,
-/// test du m/z précurseur, correction de masse, tri final) :
-/// - le nom du fichier contient "_GC" (convention du README pour un fichier qui ne contient que du GC), ou
-/// - le type d'instrument contient "GC" ou "EI" en mots entiers.
-/// Avant, chaque étape avait sa règle : le tri final rangeait "EI-B" en GC, mais le contrôle de l'adduit ne le
-/// reconnaissait pas et supprimait ces spectres (sans adduit) ; le suffixe "_GC" n'était pas vu partout.
+/// SINGLE rule "is this spectrum GC?", used everywhere (adduct normalization, adduct check,
+/// precursor m/z test, mass correction, final sorting):
+/// - the file name contains "_GC" (README convention for a file containing only GC), or
+/// - the instrument type contains "GC" or "EI" as whole words.
+/// Before, each step had its own rule: the final sorting filed "EI-B" as GC, but the adduct check did not
+/// recognize it and deleted these spectra (without adduct); the "_GC" suffix was not seen everywhere.
 pub fn is_gc_spectrum(filename: &str, instrument_type: &str) -> bool {
     filename.contains("_GC") || GC_PATTERN.is_match(instrument_type)
 }
 
-/// Mot « DI » (injection directe, sans chromatographie) dans un type d'instrument : « DI-ESI-QTOF », « DI-PTR-TOF ».
+/// Word "DI" (direct injection, without chromatography) in an instrument type: "DI-ESI-QTOF", "DI-PTR-TOF".
 pub static DI_TYPE_PATTERN: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)(?:^|[^A-Za-z0-9])DI(?:[^A-Za-z0-9]|$)").unwrap());
 
-/// Injection directe écrite dans les champs d'instrument (INSTRUMENT, INSTRUMENTTYPE, IONIZATION, indices) :
-/// « Flow-injection QqQ/MS » (MSMS-Public, GNPS), « direct infusion », « infusion », « FIA ».
+/// Direct injection written in the instrument fields (INSTRUMENT, INSTRUMENTTYPE, IONIZATION, hints):
+/// "Flow-injection QqQ/MS" (MSMS-Public, GNPS), "direct infusion", "infusion", "FIA".
 pub static DIRECT_INJECTION_PATTERN: Lazy<Regex> = Lazy::new(|| Regex::new(
     r"(?i)\bdirect[\s_-]*(?:infusion|injection|inlet|introduction|insertion)\b|\bflow[\s_-]*injection\b|\binfusion\b|\bFIA\b"
 ).unwrap());
 
-/// Injection directe écrite dans COMMENT : seulement des phrases sans ambiguïté (« The sample was injected by direct
-/// infusion. », « analyzed by direct infusion method », « Flow Injection » de MassBank).
+/// Direct injection written in COMMENT: only unambiguous sentences ("The sample was injected by direct
+/// infusion.", "analyzed by direct infusion method", MassBank "Flow Injection").
 pub static DIRECT_INJECTION_COMMENT_PATTERN: Lazy<Regex> = Lazy::new(|| Regex::new(
     r"(?i)\bdirect[\s_-]*(?:infusion|injection|inlet|insertion)\b|\bflow[\s_-]*injection\b|\b(?:injected|introduced|infused|analy[sz]ed)\s+by\s+(?:direct\s+)?infusion\b"
 ).unwrap());
 
-/// Jeu de données MassIVE (« MSV000094528 ») lu dans le champ DATASET_ID (key_to_convert.csv : dataset_id, rangé
-/// dans INSTRUMENT_HINTS) : bibliothèque MSnLib, acquise en flow injection sans colonne (Brungs et al. 2025), alors
-/// que ses fichiers ne le disent nulle part. Pas dans COMMENT : MassBank y cite des jeux MassIVE faits en LC.
+/// MassIVE dataset ("MSV000094528") read from the DATASET_ID field (key_to_convert.csv: dataset_id, stored
+/// in INSTRUMENT_HINTS): MSnLib library, acquired by flow injection without a column (Brungs et al. 2025), although
+/// its files say so nowhere. Not in COMMENT: MassBank mentions MassIVE datasets acquired by LC there.
 pub static MASSIVE_DATASET_PATTERN: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)\bMSV\d+\b").unwrap());
 
-/// Règle UNIQUE « ce spectre est-il en injection directe (DI) ? », pour le tri des bibliothèques (DI à part dans le
-/// rapport, écrit dans les fichiers LC : Libraries::output_tables) :
-/// le type d'instrument contient le mot DI (ajouté par la normalisation de l'instrument), et le spectre n'est pas
-/// GC (la règle GC passe avant). Pour tout le reste du traitement, un spectre DI suit les règles du LC.
+/// SINGLE rule "is this spectrum direct injection (DI)?", for sorting the libraries (DI separate in the
+/// report, written into the LC files: Libraries::output_tables):
+/// the instrument type contains the word DI (added by the instrument normalization), and the spectrum is not
+/// GC (the GC rule comes first). For the rest of the processing, a DI spectrum follows the LC rules.
 pub fn is_di_spectrum(filename: &str, instrument_type: &str) -> bool {
     !is_gc_spectrum(filename, instrument_type) && DI_TYPE_PATTERN.is_match(instrument_type)
 }
 
-// Regex pour extraire Collision Energy du Compound_Name (ex: GNPS, supporte 20-30, 102040/13334, 10 20 30)
+// Regex to extract the Collision Energy from Compound_Name (e.g. GNPS, supports 20-30, 102040/13334, 10 20 30)
 pub static GNPS_COLLISION_ENERGY_EXTRACT_PATTERN: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)(?:\W|_)*collision[-\s_]?energy[\s:=]*(\d+(?:[\s.,\-/]+\d+)*\s*(?:eV|V)?)(?:\W|_)*").unwrap());
 
 #[cfg(test)]
@@ -247,26 +247,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn regles_de_nom_de_fichier_sur_le_fichier_d_entree() {
-        // FILENAME = fichier de la base d'origine ; le suffixe "_GC" se lit sur le fichier d'entrée
+    fn file_name_rules_on_the_input_file() {
+        // FILENAME = file of the source database; the "_GC" suffix is read on the input file
         let mut m = std::collections::HashMap::new();
         m.insert("FILENAME".to_string(), "acquisition.mzML".to_string());
         m.insert(INPUT_FILENAME_KEY.to_string(), "GMD_MSP_GC.msp".to_string());
         assert_eq!(input_filename(&m), "GMD_MSP_GC.msp");
         assert!(is_gc_spectrum(input_filename(&m), ""));
-        // Sans clé interne (spectre construit à la main, tests) : FILENAME
+        // Without internal key (hand-built spectrum, tests): FILENAME
         m.remove(INPUT_FILENAME_KEY);
         assert_eq!(input_filename(&m), "acquisition.mzML");
     }
 
     #[test]
-    fn di_reconnu_par_le_type_d_instrument() {
+    fn di_recognized_by_instrument_type() {
         assert!(is_di_spectrum("x.msp", "DI-ESI-QTOF"));
         assert!(is_di_spectrum("x.msp", "DI-PTR-TOF"));
         assert!(is_di_spectrum("x.msp", "di-esi-qTof"));
         assert!(!is_di_spectrum("x.msp", "LC-ESI-QTOF"));
-        assert!(!is_di_spectrum("x.msp", "ESI-DIA")); // DIA (acquisition) n'est pas DI
-        assert!(!is_di_spectrum("lib_GC.msp", "DI-EI-B")); // GC d'abord
+        assert!(!is_di_spectrum("x.msp", "ESI-DIA")); // DIA (acquisition) is not DI
+        assert!(!is_di_spectrum("lib_GC.msp", "DI-EI-B")); // GC first
         assert!(!is_di_spectrum("x.msp", "DI-EI-B"));
         assert!(DIRECT_INJECTION_PATTERN.is_match("Flow-injection QqQ/MS"));
         assert!(DIRECT_INJECTION_PATTERN.is_match("direct infusion"));
@@ -281,11 +281,11 @@ mod tests {
     }
 
     #[test]
-    fn gc_reconnu_par_le_type_d_instrument_ou_le_nom_de_fichier() {
+    fn gc_recognized_by_instrument_type_or_file_name() {
         for it in ["GC-EI-TOF", "GC-APCI-QTOF", "EI-B", "EI-EBEB", "EI-QTOF", "GC-HRMS", "gc-ei-q", "GC"] {
             assert!(is_gc_spectrum("a.msp", it), "{it}");
         }
-        assert!(is_gc_spectrum("GMD_20111121_MDN35_ALK_MSP_GC.msp", "")); // suffixe _GC du README
+        assert!(is_gc_spectrum("GMD_20111121_MDN35_ALK_MSP_GC.msp", "")); // _GC suffix from the README
         for it in ["LC-ESI-QTOF", "Q-TOF", "Orbitrap", "ESI-ITFT", "HEIDELBERG", "GCMS", "LC-ESI-QQ", ""] {
             assert!(!is_gc_spectrum("a.msp", it), "{it}");
         }

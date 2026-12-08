@@ -2,15 +2,15 @@
 import os
 import sys
 
-# Icône adaptée à la plateforme : .icns sur macOS, .ico sous Windows et Linux.
-# Les icônes sont dans GUI/app/assets (chemin relatif au dossier de ce .spec).
+# Platform-specific icon: .icns on macOS, .ico on Windows and Linux.
+# The icons are in GUI/app/assets (path relative to the folder of this .spec).
 IS_MAC = sys.platform == "darwin"
 ICON = os.path.join(SPECPATH, '..', 'GUI', 'app', 'assets', 'FragHub_icon.' + ('icns' if IS_MAC else 'ico'))
 
-# Le moteur Rust est lié à RDKit C++ (installé avec mamba dans ~/rdkit_cpp ou dans RDKIT_PREFIX).
-# PyInstaller cherche les DLL dont dépend un module dans le PATH (Windows) ou LD_LIBRARY_PATH / DYLD_LIBRARY_PATH :
-# on y ajoute le dossier des bibliothèques de RDKit pour qu'il les copie dans l'exécutable,
-# avec leurs propres dépendances (Boost, InChI, zlib…). Seules celles réellement utilisées sont copiées.
+# The Rust engine is linked to RDKit C++ (installed with mamba in ~/rdkit_cpp or in RDKIT_PREFIX).
+# PyInstaller looks for the DLLs a module depends on in PATH (Windows) or LD_LIBRARY_PATH / DYLD_LIBRARY_PATH:
+# the RDKit library folder is added there so that it copies them into the executable,
+# with their own dependencies (Boost, InChI, zlib…). Only those actually used are copied.
 RDKIT_PREFIX = os.environ.get('RDKIT_PREFIX') or os.path.join(os.path.expanduser('~'), 'rdkit_cpp')
 if sys.platform == 'win32':
     _rdkit_libs, _path_var = os.path.join(RDKIT_PREFIX, 'Library', 'bin'), 'PATH'
@@ -20,10 +20,10 @@ if os.path.isdir(_rdkit_libs):
     os.environ[_path_var] = _rdkit_libs + os.pathsep + os.environ.get(_path_var, '')
 
 
-# Fichiers de datas/ embarqués : seulement ceux que FragHub lit (scripts/fraghub_rust/src/loading_db.rs,
-# scripts/internal_database.py). Avant, tout datas/ était copié, y compris des dossiers de travail (sauvegarde de la
-# base « internal_databases.parquet.bak », modèles NPClassifier) : l'installeur dépassait 2 Go, la limite de NSIS
-# (« failed creating mmap »). Dans le dossier de la base, seuls les fichiers .parquet sont pris.
+# Bundled datas/ files: only those FragHub reads (scripts/fraghub_rust/src/loading_db.rs,
+# scripts/internal_database.py). Before, all of datas/ was copied, including working folders (database backup
+# "internal_databases.parquet.bak", NPClassifier models): the installer went over 2 GB, the NSIS limit
+# ("failed creating mmap"). In the database folder, only the .parquet files are taken.
 DATAS = os.path.join(SPECPATH, '..', 'datas')
 _datas = [(os.path.join(DATAS, f), 'datas') for f in
           ('adduct_to_convert.csv', 'key_to_convert.csv', 'instruments_tree.json', 'internal_database.json')]
@@ -74,7 +74,7 @@ coll = COLLECT(
     upx_exclude=[],
     name='FragHub_Backend',
 )
-# Le bundle .app n'a de sens que sur macOS
+# The .app bundle only makes sense on macOS
 if IS_MAC:
     app = BUNDLE(
         coll,

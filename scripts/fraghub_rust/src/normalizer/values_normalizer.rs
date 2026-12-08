@@ -1,93 +1,93 @@
 // src/normalizer/values_normalizer.rs
 use std::collections::HashMap;
 
-/// Point d'entrée principal (orchestrateur) pour toutes les étapes de normalisation.
+/// Main entry point (orchestrator) for all the normalization steps.
 /// 
-/// Pour un développeur Python : C'est ici que l'on chaîne l'ensemble de notre pipeline.
-/// Remarquez l'usage de `Option<HashMap>`. Si une étape (comme `delete_no_smiles_no_inchi` 
-/// ou `check_for_bad_adduct`) décide que le spectre est invalide, elle renvoie `None`. 
-/// L'orchestrateur attrape ce `None` via `.is_none()`, et stoppe la chaîne immédiatement (équivalent à `return None`).
+/// For a Python developer: This is where the whole pipeline is chained.
+/// Note the use of `Option<HashMap>`. If a step (such as `delete_no_smiles_no_inchi` 
+/// or `check_for_bad_adduct`) decides that the spectrum is invalid, it returns `None`. 
+/// The orchestrator catches this `None` via `.is_none()` and stops the chain immediately (equivalent to `return None`).
 ///
 /// # Arguments
-/// * `metadata_dict` (HashMap<String, String>) : Dictionnaire contenant les métadonnées du spectre.
-/// * `deletion_reason` (&mut Option<String>) : Pointeur mutable pour stocker la raison de suppression.
-/// * `context` (&NormalizerContext) : Contexte global en lecture seule (dictionnaires chargés en RAM).
+/// * `metadata_dict` (HashMap<String, String>): Dictionary containing the spectrum metadata.
+/// * `deletion_reason` (&mut Option<String>): Mutable pointer to store the deletion reason.
+/// * `context` (&NormalizerContext): Read-only global context (dictionaries loaded in RAM).
 ///
 /// # Returns
-/// * `Option<HashMap<String, String>>` : Le dictionnaire normalisé, ou `None` si le spectre a été rejeté.
+/// * `Option<HashMap<String, String>>`: The normalized dictionary, or `None` if the spectrum was rejected.
 pub fn normalize_values(
     mut metadata_dict: HashMap<String, String>,
     deletion_reason: &mut Option<String>,
     context: &super::NormalizerContext
 ) -> Option<HashMap<String, String>> {
 
-    // Nom d'origine, gardé pour l'étape 8 : un nom comme "0 [M-H]-" (MGF GNPS, nom de composé "0") est vidé à
-    // l'étape 1 ("0 ..." est une valeur vide), mais l'adduit écrit à sa fin doit rester lu.
+    // Original name, kept for step 8: a name such as "0 [M-H]-" (GNPS MGF, compound name "0") is emptied at
+    // step 1 ("0 ..." is an empty value), but the adduct written at its end must still be read.
     let raw_name = metadata_dict.get("NAME").cloned();
 
-    // 1. Nettoie les valeurs "null", "nan"
+    // 1. Clean the "null", "nan" values
     metadata_dict = super::normalize_empties::normalize_empties(metadata_dict);
     
-    // 1a. Spectres « suspects » (GNPS "Suspect related to ...", structure suivie de "- 14.016 Da") : la structure
-    //     donnée est celle d'une molécule apparentée, pas de la molécule mesurée : supprimés
+    // 1a. "Suspect" spectra (GNPS "Suspect related to ...", structure followed by "- 14.016 Da"): the given
+    //     structure is that of a related molecule, not of the measured molecule: deleted
     let metadata_opt = super::delete_no_smiles_no_inchi::delete_suspect(metadata_dict, deletion_reason);
     if metadata_opt.is_none() { return None; }
     metadata_dict = metadata_opt.unwrap();
 
-    // 1b. Adduit écrit après la structure ("InChI=... [M-H]-") : retiré pour que la structure reste lisible ;
-    //     gardé de côté, utilisé à l'étape 8 seulement si l'adduit n'est trouvé nulle part ailleurs
+    // 1b. Adduct written after the structure ("InChI=... [M-H]-"): removed so the structure stays readable;
+    //     set aside, used at step 8 only if the adduct is found nowhere else
     let (md, adduct_from_structure) = super::normalize_adduct::adduct_from_structure_fields(metadata_dict, context);
     metadata_dict = md;
 
-    // 2. Corrige les inversions SMILES/INCHI
+    // 2. Fix SMILES/INCHI swaps
     metadata_dict = super::repair_mol_descriptors::repair_mol_descriptors(metadata_dict);
 
-    // 3. Supprime si on n'a ni SMILES ni INCHI ni INCHIKEY
+    // 3. Delete if there is no SMILES, no INCHI and no INCHIKEY
     let metadata_opt = super::delete_no_smiles_no_inchi::delete_no_smiles_no_inchi_no_inchikey(metadata_dict, deletion_reason);
-    if metadata_opt.is_none() { return None; } // Interruption prématurée si le spectre est mauvais
+    if metadata_opt.is_none() { return None; } // Early exit if the spectrum is bad
     metadata_dict = metadata_opt.unwrap();
 
-    // 3b. Méthode de fragmentation écrite ailleurs (instrument, origine, bibliothèque, nom) : AVANT les étapes 4 et 6,
-    //     qui retirent les indices in silico et d'instrument
+    // 3b. Fragmentation method written elsewhere (instrument, origin, library, name): BEFORE steps 4 and 6,
+    //     which remove the in silico and instrument hints
     metadata_dict = super::normalize_collision_energy::fragmentation_method_from_text(metadata_dict);
-    //     Analyseur écrit après l'énergie (« 35 eV FT-MS ») : retiré, mis dans INSTRUMENTTYPE si ce champ est vide
+    //     Analyzer written after the energy ("35 eV FT-MS"): removed, put into INSTRUMENTTYPE if that field is empty
     metadata_dict = super::normalize_collision_energy::analyzer_from_collision_energy(metadata_dict);
 
-    // 4. Standardise le statut in-silico (prédit). AVANT la normalisation des instruments, pour lire INSTRUMENTTYPE
-    //    tel qu'il est dans le fichier (ex. LipidBlast : "in-silico QTOF"). Les étapes suivantes ne modifient ni
-    //    COMMENT, ni FILENAME, ni PREDICTED ; seule l'étape 8 modifie NAME (fin du nom : énergie, InChIKey, adduit)
-    //    et lit COMMENT (énergie de collision).
+    // 4. Standardize the in-silico (predicted) status. BEFORE the instrument normalization, to read INSTRUMENTTYPE
+    //    as it is in the file (e.g. LipidBlast: "in-silico QTOF"). The following steps modify neither
+    //    COMMENT, nor FILENAME, nor PREDICTED; only step 8 modifies NAME (end of the name: energy, InChIKey, adduct)
+    //    and reads COMMENT (collision energy).
     metadata_dict = super::normalize_predicted::normalize_predicted(metadata_dict);
-    // Liste interne de toutes les lignes "Synon:", lue seulement par normalize_predicted
+    // Internal list of all the "Synon:" lines, read only by normalize_predicted
     metadata_dict.remove(crate::globals_vars::ALL_SYNONS_KEY);
 
-    // Ionisation chimique négative écrite dans les champs d'origine (lus avant les étapes 5 et 6, qui les
-    // réécrivent ou les retirent) : exception à la règle « spectre GC sans mode = positif » de l'étape 9
+    // Negative chemical ionization written in the original fields (read before steps 5 and 6, which
+    // rewrite or remove them): exception to the "GC spectrum without mode = positive" rule of step 9
     let negative_ci = ["IONIZATION", "INSTRUMENTTYPE", "INSTRUMENT", crate::globals_vars::INSTRUMENT_HINTS_KEY].iter()
         .filter_map(|k| metadata_dict.get(*k))
         .any(|v| crate::globals_vars::NEGATIVE_CI_PATTERN.is_match(v));
 
-    // 5. Normalise la méthode d'ionisation
+    // 5. Normalize the ionization method
     metadata_dict = super::normalize_ionization::normalize_ionization(metadata_dict);
 
-    // 6. Détermine et normalise l'instrument et la résolution à partir des dictionnaires JSON en RAM
+    // 6. Determine and normalize the instrument and the resolution from the in-RAM JSON dictionaries
     metadata_dict = super::normalize_instruments_and_resolution::normalize_instruments_and_resolution(metadata_dict, context);
 
-    // 7. Standardise le mode d'ionisation ("positive" / "negative"). AVANT l'adduit : un adduit inconnu
-    //    écrit sans charge la prend du mode d'ionisation. Ni l'étape 5 ni l'étape 6 ne lisent IONMODE.
+    // 7. Standardize the ionization mode ("positive" / "negative"). BEFORE the adduct: an unknown adduct
+    //    written without charge takes it from the ionization mode. Neither step 5 nor step 6 reads IONMODE.
     metadata_dict = super::normalize_ionmode::normalize_ion_mode(metadata_dict);
 
-    // 8. Nom : retire l'énergie et l'InChIKey écrites à la fin (MS-DIAL : "Piperine; CE0; MXXW…-N").
-    //    Adduit vide : lu à la fin du nom s'il y est écrit (MGF GNPS : "Hectochlorin M+Na"), puis
-    //    normalisation du type de précurseur (adduct)
+    // 8. Name: remove the energy and the InChIKey written at the end (MS-DIAL: "Piperine; CE0; MXXW…-N").
+    //    Empty adduct: read at the end of the name if written there (GNPS MGF: "Hectochlorin M+Na"), then
+    //    normalization of the precursor type (adduct)
     metadata_dict = super::normalize_name::clean_name_suffixes(metadata_dict);
-    //    Énergie de collision toujours vide : lue dans le commentaire, sous une écriture sans ambiguïté
+    //    Collision energy still empty: read from the comment, when written unambiguously
     metadata_dict = super::normalize_name::collision_energy_from_comment(metadata_dict);
     metadata_dict = super::normalize_adduct::adduct_from_name_if_missing(metadata_dict, context);
     let empty = |d: &HashMap<String, String>, k: &str| d.get(k).map_or(true, |v| v.trim().is_empty());
     if empty(&metadata_dict, "NAME") && empty(&metadata_dict, "PRECURSORTYPE") {
         if let Some(raw) = raw_name.filter(|n| !n.trim().is_empty()) {
-            // Nom vidé à l'étape 1 : adduit cherché dans le nom d'origine, le nom reste vide
+            // Name emptied at step 1: adduct looked for in the original name, the name stays empty
             let mut probe: HashMap<String, String> = HashMap::new();
             for k in ["NAME", "PRECURSORTYPE", "INSTRUMENTTYPE", "FILENAME", crate::globals_vars::INPUT_FILENAME_KEY] {
                 if let Some(v) = metadata_dict.get(k) { probe.insert(k.to_string(), v.clone()); }
@@ -99,7 +99,7 @@ pub fn normalize_values(
             }
         }
     }
-    // Dernier recours : l'adduit écrit après la structure (étape 1b)
+    // Last resort: the adduct written after the structure (step 1b)
     if empty(&metadata_dict, "PRECURSORTYPE") {
         if let Some(adduct) = adduct_from_structure {
             metadata_dict.insert("PRECURSORTYPE".to_string(), adduct);
@@ -107,33 +107,33 @@ pub fn normalize_values(
     }
     metadata_dict = super::normalize_adduct::normalize_adduct(metadata_dict, context);
 
-    // 9. Mode d'ionisation absent ou illisible : déduit du signe de l'adduit ("[M+H]+" -> positive)
-    //    Spectre GC sans mode ni adduit : positif, sauf en ionisation chimique négative
+    // 9. Missing or unreadable ionization mode: deduced from the adduct sign ("[M+H]+" -> positive)
+    //    GC spectrum without mode nor adduct: positive, except in negative chemical ionization
     metadata_dict = super::normalize_ionmode::ion_mode_from_adduct_if_missing(metadata_dict, negative_ci);
 
-    // 10. Complète l'adduit (in silico sans adduit, forme courte "M") AVANT le recalcul du m/z, qui en a besoin
+    // 10. Complete the adduct (in silico without adduct, short form "M") BEFORE the m/z recalculation, which needs it
     metadata_dict = super::check_for_bad_adduct::complete_adduct(metadata_dict);
 
-    // 11. Recalcule le PRECURSORMZ manquant ou invalide avec RDKit (C++)
+    // 11. Recalculate the missing or invalid PRECURSORMZ with RDKit (C++)
     metadata_dict = super::missing_precursormz_re_calculation::missing_precursormz_re_calculation(metadata_dict, context);
 
-    // 12. Valide la cohérence Adduct / Mode Ionisation, et la présence du mode ; supprime sinon
+    // 12. Validate Adduct / Ionization Mode consistency, and the presence of the mode; delete otherwise
     let metadata_opt_2 = super::check_for_bad_adduct::check_for_bad_adduct(metadata_dict, deletion_reason, context);
     if metadata_opt_2.is_none() {
         return None;
     }
     metadata_dict = metadata_opt_2.unwrap();
 
-    // 13. Normalise le niveau MS (ex: "MS2")
+    // 13. Normalize the MS level (e.g. "MS2")
     metadata_dict = super::normalize_ms_level::normalize_ms_level(metadata_dict);
 
-    // 14. Normalise les unités de temps de rétention en minutes
+    // 14. Normalize the retention time units to minutes
     metadata_dict = super::normalize_retentiontime::normalize_retention_time(metadata_dict);
 
-    // 15. Uniformise l'écriture de l'énergie de collision (sans conversion d'unité) ; la méthode de fragmentation
-    //     écrite avec elle (« 35 CID ») va dans FRAGMENTATIONMETHODE si ce champ est vide
+    // 15. Unify how the collision energy is written (without unit conversion); the fragmentation method
+    //     written with it ("35 CID") goes into FRAGMENTATIONMETHODE if that field is empty
     metadata_dict = super::normalize_collision_energy::normalize_collision_energy(metadata_dict);
 
-    // On enveloppe le dictionnaire valide et entièrement normalisé dans `Some` pour le renvoyer.
+    // Wrap the valid, fully normalized dictionary in `Some` to return it.
     Some(metadata_dict)
 }

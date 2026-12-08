@@ -1,18 +1,18 @@
 // src/peaks_filters/check_minimum_of_high_peaks_requiered.rs
 
-/// Vérifie qu'un nombre minimum de pics d'une certaine intensité est présent.
+/// Checks that a minimum number of peaks of a given intensity is present.
 /// 
-/// Pour un développeur Python : Cette fonction combine le calcul d'un max, un calcul de seuil, 
-/// et un comptage conditionnel, tout en évitant les boucles manuelles grâce aux itérateurs.
+/// For a Python developer: this function combines computing a max, computing a threshold, 
+/// and a conditional count, while avoiding manual loops thanks to iterators.
 ///
 /// # Arguments
-/// * `peaks` (Vec<(f64, f64)>) : La liste de pics du spectre.
-/// * `intensity_percent` (f64) : Le pourcentage de l'intensité maximale requis comme seuil.
-/// * `no_peaks` (usize) : Le nombre minimum de pics devant dépasser ce seuil.
-/// * `deletion_reason` (&mut Option<String>) : Pointeur mutable pour inscrire la raison si le spectre est rejeté.
+/// * `peaks` (Vec<(f64, f64)>) : The spectrum's peak list.
+/// * `intensity_percent` (f64) : The percentage of the maximum intensity required as threshold.
+/// * `no_peaks` (usize) : The minimum number of peaks that must exceed this threshold.
+/// * `deletion_reason` (&mut Option<String>) : Mutable pointer to record the reason if the spectrum is rejected.
 ///
 /// # Returns
-/// * `Vec<(f64, f64)>` : La liste de pics (vide si la condition n'est pas remplie).
+/// * `Vec<(f64, f64)>` : The peak list (empty if the condition is not met).
 pub fn check_minimum_of_high_peaks_requiered(
     peaks: Vec<(f64, f64)>,
     intensity_percent: f64,
@@ -23,22 +23,22 @@ pub fn check_minimum_of_high_peaks_requiered(
         return peaks;
     }
 
-    // Trouve l'intensité maximale dans le spectre.
+    // Finds the maximum intensity in the spectrum.
     let max_int = peaks.iter().map(|p| p.1).fold(0.0_f64, f64::max);
     
-    // Calcule le seuil absolu basé sur le pourcentage passé en argument.
+    // Computes the absolute threshold from the percentage passed as argument.
     let threshold = max_int * (intensity_percent / 100.0);
 
-    // `.iter()` parcourt la liste.
-    // `.filter()` ne garde que les éléments dépassant le seuil (Closure qui retourne `true`).
-    // `.count()` compte finalement le nombre d'éléments filtrés. (Très rapide et sans allocation mémoire).
+    // `.iter()` goes through the list.
+    // `.filter()` keeps only the elements above the threshold (closure returning `true`).
+    // `.count()` finally counts the filtered elements. (Very fast and without memory allocation.)
     let high_peaks_count = peaks.iter().filter(|&&(_, int)| int >= threshold).count();
 
     if high_peaks_count < no_peaks {
         *deletion_reason = Some("spectrum deleted because peaks list does not contain minimum number of high peaks required according to the value choiced by the user".to_string());
-        Vec::new() // Spectre jeté, on renvoie un vecteur vide.
+        Vec::new() // Spectrum discarded, an empty vector is returned.
     } else {
-        peaks // Spectre valide, on le renvoie tel quel.
+        peaks // Valid spectrum, returned as is.
     }
 }
 
@@ -47,8 +47,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn assez_de_pics_intenses_spectre_garde() {
-        // seuil 10 % de 200 = 20 : 3 pics atteignent le seuil (le pic à 20 compte)
+    fn enough_high_peaks_spectrum_kept() {
+        // threshold 10 % of 200 = 20: 3 peaks reach the threshold (the peak at 20 counts)
         let peaks = vec![(50.0, 200.0), (60.0, 20.0), (70.0, 19.9), (80.0, 100.0)];
         let mut reason = None;
         assert_eq!(check_minimum_of_high_peaks_requiered(peaks.clone(), 10.0, 3, &mut reason), peaks);
@@ -56,7 +56,7 @@ mod tests {
     }
 
     #[test]
-    fn pas_assez_de_pics_intenses_spectre_supprime() {
+    fn not_enough_high_peaks_spectrum_deleted() {
         let mut reason = None;
         let out = check_minimum_of_high_peaks_requiered(vec![(50.0, 200.0), (60.0, 5.0)], 10.0, 2, &mut reason);
         assert!(out.is_empty());
@@ -64,7 +64,7 @@ mod tests {
     }
 
     #[test]
-    fn liste_vide_inchangee_sans_motif() {
+    fn empty_list_unchanged_without_reason() {
         let mut reason = None;
         assert!(check_minimum_of_high_peaks_requiered(Vec::new(), 10.0, 2, &mut reason).is_empty());
         assert!(reason.is_none());

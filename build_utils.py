@@ -1,6 +1,6 @@
-"""Outils communs aux scripts de build FragHub (build_backend.py, build_frontend.py, build_all.py).
+"""Shared helpers for the FragHub build scripts (build_backend.py, build_frontend.py, build_all.py).
 
-Ce fichier n'est pas à lancer directement.
+This file is not meant to be run directly.
 """
 import os
 import shutil
@@ -15,14 +15,14 @@ SCRIPTS_DIR = ROOT / "scripts"
 GUI_DIR = ROOT / "GUI"
 VENV_DIR = ROOT / ".venv"
 IS_WINDOWS = sys.platform == "win32"
-# RDKit C++ (bibliothèques et en-têtes) installé avec mamba, utilisé pour compiler le moteur Rust
+# RDKit C++ (libraries and headers) installed with mamba, used to compile the Rust engine
 RDKIT_PREFIX = Path(os.environ.get("RDKIT_PREFIX") or Path.home() / "rdkit_cpp")
 
 DRY_RUN = "--dry-run" in sys.argv
 
 _BLUE, _GREEN, _RED, _BOLD, _RESET = "\033[94m", "\033[92m", "\033[91m", "\033[1m", "\033[0m"
 if IS_WINDOWS:
-    os.system("")  # active les couleurs ANSI dans la console Windows
+    os.system("")  # enables ANSI colors in the Windows console
 
 
 class BuildError(Exception):
@@ -42,27 +42,27 @@ def fail(msg):
 
 
 def venv_bin(name):
-    """Chemin d'un exécutable du venv du projet (.venv/bin/x ou .venv\\Scripts\\x.exe)."""
+    """Path of an executable of the project venv (.venv/bin/x or .venv\\Scripts\\x.exe)."""
     folder = VENV_DIR / ("Scripts" if IS_WINDOWS else "bin")
     exe = folder / (name + (".exe" if IS_WINDOWS else ""))
     return exe
 
 
 def ensure_venv():
-    """Crée/synchronise le venv avec uv s'il est absent."""
+    """Creates/syncs the venv with uv if it is missing."""
     if venv_bin("python").exists():
         return
     uv = shutil.which("uv")
     if not uv:
         raise BuildError(
-            "Environnement Python introuvable (.venv) et 'uv' n'est pas installé.\n"
-            "Installez uv (https://docs.astral.sh/uv/) puis relancez, ou lancez 'uv sync' à la racine du projet."
+            "Python environment not found (.venv) and 'uv' is not installed.\n"
+            "Install uv (https://docs.astral.sh/uv/) then run again, or run 'uv sync' at the project root."
         )
-    run([uv, "sync"], cwd=ROOT, title="Création de l'environnement Python (uv sync)")
+    run([uv, "sync"], cwd=ROOT, title="Creating the Python environment (uv sync)")
 
 
-# Dossiers où cargo / npm sont souvent installés, au cas où le PATH ne les contient pas
-# (script lancé depuis PyCharm, VS Code, un double-clic…).
+# Folders where cargo / npm are often installed, in case PATH does not contain them
+# (script started from PyCharm, VS Code, a double-click…).
 _EXTRA_PATHS = [Path.home() / ".cargo" / "bin", Path("/opt/homebrew/bin"), Path("/usr/local/bin")]
 
 
@@ -72,20 +72,20 @@ def require_tool(name, hint):
         for folder in _EXTRA_PATHS:
             candidate = shutil.which(name, path=str(folder))
             if candidate:
-                # rend aussi le dossier visible pour les sous-processus (maturin appelle cargo, npm appelle node)
+                # also makes the folder visible to subprocesses (maturin calls cargo, npm calls node)
                 os.environ["PATH"] = str(folder) + os.pathsep + os.environ.get("PATH", "")
                 path = candidate
                 break
     if not path:
         if DRY_RUN:
-            print(f"  (attention : '{name}' introuvable sur cette machine)")
+            print(f"  (warning: '{name}' not found on this machine)")
             return name
-        raise BuildError(f"'{name}' introuvable. {hint}")
+        raise BuildError(f"'{name}' not found. {hint}")
     return path
 
 
 def run(cmd, cwd, title=None, env_extra=None):
-    """Lance une commande, affiche sa sortie en direct, s'arrête si elle échoue."""
+    """Runs a command, shows its output live, stops if it fails."""
     cmd = [str(c) for c in cmd]
     if title:
         print(f"→ {title}")
@@ -98,8 +98,8 @@ def run(cmd, cwd, title=None, env_extra=None):
     start = time.time()
     result = subprocess.run(cmd, cwd=cwd, env=env)
     if result.returncode != 0:
-        raise BuildError(f"La commande a échoué (code {result.returncode}) : {' '.join(cmd)}")
-    ok(f"terminé en {format_duration(time.time() - start)}")
+        raise BuildError(f"The command failed (code {result.returncode}): {' '.join(cmd)}")
+    ok(f"done in {format_duration(time.time() - start)}")
 
 
 def format_duration(seconds):
@@ -108,25 +108,25 @@ def format_duration(seconds):
 
 
 def sync_project_version():
-    """Recopie la version de pyproject.toml dans tout le projet avant de builder (voir sync_version.py)."""
+    """Copies the pyproject.toml version throughout the project before building (see sync_version.py)."""
     import sync_version
     version = sync_version.read_source_version()
-    step(f"Version du projet : {version}")
+    step(f"Project version: {version}")
     _, problems = sync_version.sync(version, check_only=DRY_RUN, quiet=True)
     if problems:
-        raise BuildError("Synchronisation de la version impossible (voir les ⚠ ci-dessus).")
-    ok("version vérifiée (rien écrit en --dry-run)" if DRY_RUN else "version synchronisée")
+        raise BuildError("Version synchronization impossible (see the ⚠ above).")
+    ok("version checked (nothing written with --dry-run)" if DRY_RUN else "version synchronized")
 
 
 def main_wrapper(func):
-    """Exécute une fonction de build avec gestion d'erreur et chronomètre global."""
+    """Runs a build function with error handling and an overall timer."""
     if "-h" in sys.argv or "--help" in sys.argv:
         print((func.__doc__ or "").strip())
-        print("\nOption : --dry-run  affiche les commandes sans les exécuter.")
+        print("\nOption: --dry-run  shows the commands without running them.")
         return 0
     start = time.time()
     if DRY_RUN:
-        print("(mode --dry-run : les commandes sont affichées, pas exécutées)")
+        print("(--dry-run mode: the commands are shown, not run)")
     try:
         sync_project_version()
         func()
@@ -134,7 +134,7 @@ def main_wrapper(func):
         fail(str(e))
         return 1
     except KeyboardInterrupt:
-        fail("Interrompu par l'utilisateur.")
+        fail("Interrupted by the user.")
         return 130
-    print(f"\n{_GREEN}{_BOLD}★ Build terminé en {format_duration(time.time() - start)} ★{_RESET}")
+    print(f"\n{_GREEN}{_BOLD}★ Build finished in {format_duration(time.time() - start)} ★{_RESET}")
     return 0

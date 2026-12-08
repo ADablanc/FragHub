@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Tests de scripts/build_dataset/database_metrics.py (métriques et sunbursts de la base interne, pour le README)."""
+"""Tests of scripts/build_dataset/database_metrics.py (metrics and sunbursts of the internal database, for the README)."""
 import json
 import os
 import sys
@@ -8,7 +8,7 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts", "build_dataset"))
 
-pa = pytest.importorskip("pyarrow", reason="pyarrow sert à lire la base (uv sync)")
+pa = pytest.importorskip("pyarrow", reason="pyarrow is needed to read the database (uv sync)")
 import pyarrow.parquet as pq  # noqa: E402
 
 import database_metrics as dm  # noqa: E402
@@ -40,25 +40,25 @@ def base(tmp_path):
     return str(folder)
 
 
-def test_comptes(base):
+def test_counts(base):
     total, filled, paths = dm.count(base)
     assert total == 4
     assert filled["INCHI"] == 3 and filled["NAME"] == 4
-    assert paths["classyfire"][("Lipids", "Fatty Acyls", "Unknown")] == 1      # « NOT FOUND » = inconnu
-    assert paths["classyfire"][("Unknown", "Unknown", "Unknown")] == 1         # vide = inconnu
+    assert paths["classyfire"][("Lipids", "Fatty Acyls", "Unknown")] == 1      # "NOT FOUND" = unknown
+    assert paths["classyfire"][("Unknown", "Unknown", "Unknown")] == 1         # empty = unknown
     assert paths["npclassifier"][("Alkaloids | Terpenoids", "Unknown", "Unknown")] == 1
     s = dm.summary(total, filled, paths)
     assert [lv["classified"] for lv in s["ontologies"]["classyfire"]["levels"]] == [3, 3, 1]
     assert [lv["classes"] for lv in s["ontologies"]["npclassifier"]["levels"]] == [2, 1, 1]
 
 
-def test_sunburst_avec_et_sans_inconnus(base):
+def test_sunburst_with_and_without_unknowns(base):
     _, _, paths = dm.count(base)
     full = dm.sunburst(paths["classyfire"], True)
     values = dict(zip(full["ids"], full["values"]))
     assert values["Lipids"] == 3 and values["Unknown"] == 1
     assert values["Lipids / Fatty Acyls / Unknown"] == 1
-    # Chaque case vaut la somme de ses enfants quand tout est gardé
+    # Each cell equals the sum of its children when everything is kept
     for i, parent in zip(full["ids"], full["parents"]):
         children = [v for c, p, v in zip(full["ids"], full["parents"], full["values"]) if p == i]
         if children:
@@ -67,22 +67,22 @@ def test_sunburst_avec_et_sans_inconnus(base):
 
     known = dm.sunburst(paths["classyfire"], False)
     kvalues = dict(zip(known["ids"], known["values"]))
-    # Seule la molécule sans aucune classe (D) est retirée ; les « Unknown » des niveaux inférieurs restent
+    # Only the molecule without any class (D) is removed; the "Unknown" of the lower levels stay
     assert kvalues == {"Lipids": 3, "Lipids / Fatty Acyls": 2, "Lipids / Prenol lipids": 1,
                        "Lipids / Fatty Acyls / Fatty acids": 1, "Lipids / Fatty Acyls / Unknown": 1,
                        "Lipids / Prenol lipids / Unknown": 1}
     assert set(known["parents"]) <= set(known["ids"]) | {""}
 
-    # Premier niveau inconnu mais classe connue plus bas : la molécule reste, sous « Unknown »
+    # First level unknown but class known further down: the molecule stays, under "Unknown"
     npk = dict(zip(*[dm.sunburst({("Unknown", "Unknown", "Unknown"): 2, ("Unknown", "Fatty acyls", "Wax"): 1},
                                  False)[k] for k in ("ids", "values")]))
     assert npk == {"Unknown": 1, "Unknown / Fatty acyls": 1, "Unknown / Fatty acyls / Wax": 1}
 
 
-def test_page_et_fichiers(base, tmp_path, monkeypatch):
+def test_page_and_files(base, tmp_path, monkeypatch):
     out = tmp_path / "doc"
     monkeypatch.setattr(dm, "OUT", str(out))
-    root = tmp_path / "racine"
+    root = tmp_path / "root"
     (root / "datas").mkdir(parents=True)
     (root / "datas" / "internal_database.json").write_text(json.dumps({"version": "2099-01-01", "doi": "10.1/x"}))
     monkeypatch.setattr(dm, "ROOT", str(root))

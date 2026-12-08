@@ -1,7 +1,7 @@
-; Ajouts de FragHub au script de l'installeur Windows. electron-builder lit ce fichier tout seul
-; (option nsis.include, fichier par défaut build/installer.nsh). Les modèles NSIS d'electron-builder sont aussi
-; modifiés à chaque build par build_all.py (patch_nsis_templates).
+; FragHub additions to the Windows installer script. electron-builder reads this file by itself
+; (nsis.include option, default file build/installer.nsh). The electron-builder NSIS templates are also
+; modified at each build by build_all.py (patch_nsis_templates).
 
-; Dossier de l'application préparé par electron-builder : ses fichiers sont copiés un par un par NSIS
+; Application folder prepared by electron-builder: its files are copied one by one by NSIS
 !define FRAGHUB_APP_DIR "${PROJECT_DIR}\dist_electron\win-unpacked"
 

@@ -2,8 +2,8 @@
 use std::collections::HashMap;
 
 
-/// Standardise l'ordre des éléments d'un adduit après la partie M
-/// Par exemple: 2M-2H+Ca-H devient 2M+Ca-2H-H (trié de manière déterministe)
+/// Standardizes the order of the elements of an adduct after the M part
+/// For example: 2M-2H+Ca-H becomes 2M+Ca-2H-H (sorted deterministically)
 pub fn standardize_adduct_key(adduct: &str) -> String {
     let first_sign_idx = adduct.find(|c| c == '+' || c == '-');
     match first_sign_idx {
@@ -30,37 +30,37 @@ pub fn standardize_adduct_key(adduct: &str) -> String {
     }
 }
 
-/// Normalise la forme de l'adduct (ex: "[M+H]+" au lieu de "M+H").
+/// Normalizes the form of the adduct (e.g. "[M+H]+" instead of "M+H").
 ///
-/// Pour un développeur Python : Remarquez comment le `NormalizerContext` est passé par référence (`&super::NormalizerContext`).
-/// Cela permet à cette fonction de consulter les grands dictionnaires d'adducts en RAM sans les copier.
+/// For a Python developer: Note how the `NormalizerContext` is passed by reference (`&super::NormalizerContext`).
+/// This lets the function look up the large in-RAM adduct dictionaries without copying them.
 ///
 /// # Arguments
-/// * `metadata_dict` (HashMap<String, String>) : Dictionnaire contenant les métadonnées.
-/// * `context` (&super::NormalizerContext) : Contexte global pour vérifier la validité de l'adduct.
+/// * `metadata_dict` (HashMap<String, String>): Dictionary containing the metadata.
+/// * `context` (&super::NormalizerContext): Global context used to check the validity of the adduct.
 ///
 /// # Returns
-/// * `HashMap<String, String>` : Le dictionnaire avec l'adduct standardisé.
+/// * `HashMap<String, String>`: The dictionary with the standardized adduct.
 pub fn normalize_adduct(mut metadata_dict: HashMap<String, String>, context: &super::NormalizerContext) -> HashMap<String, String> {
     let filename = crate::globals_vars::input_filename(&metadata_dict);
     let inst_type = metadata_dict.get("INSTRUMENTTYPE").map(|s| s.as_str()).unwrap_or("");
     if crate::globals_vars::is_gc_spectrum(filename, inst_type) {
-        return metadata_dict; // On ignore les GC
+        return metadata_dict; // GC spectra are skipped
     }
 
-    // `.cloned()` permet d'extraire une copie de la valeur pour la modifier librement.
+    // `.cloned()` extracts a copy of the value so it can be modified freely.
     if let Some(adduct) = metadata_dict.get("PRECURSORTYPE").cloned() {
         let cleaned = clean_adduct(&adduct);
         let standard_key = standardize_adduct_key(&cleaned);
 
-        // On consulte le contexte avec la clé standardisée
+        // Look up the context with the standardized key
         if let Some(canonical) = context.adduct_pos.get(&standard_key) {
             metadata_dict.insert("PRECURSORTYPE".to_string(), canonical.clone());
         } else if let Some(canonical) = context.adduct_neg.get(&standard_key) {
             metadata_dict.insert("PRECURSORTYPE".to_string(), canonical.clone());
         } else {
-            // Adduit absent des tables : on le garde sous la forme standard "[...]charge".
-            // Avant, le texte nettoyé était gardé tel quel : "[M+HCOOH-H]-" devenait "M+HCOOH-H".
+            // Adduct missing from the tables: keep it in the standard form "[...]charge".
+            // Before, the cleaned text was kept as is: "[M+HCOOH-H]-" became "M+HCOOH-H".
             let ion_mode = metadata_dict.get("IONMODE").cloned().unwrap_or_default();
             metadata_dict.insert("PRECURSORTYPE".to_string(), unknown_adduct_form(&adduct, &cleaned, &ion_mode));
         }
@@ -69,41 +69,41 @@ pub fn normalize_adduct(mut metadata_dict: HashMap<String, String>, context: &su
     metadata_dict
 }
 
-/// Adduit sans crochets, parenthèses ni charge finale (ex. "[M+H]+" -> "M+H", "(M+Na)" -> "M+Na").
-/// Un signe collé au M ("M+", "2M-") est gardé : c'est l'ion moléculaire.
+/// Adduct without brackets, parentheses or final charge (e.g. "[M+H]+" -> "M+H", "(M+Na)" -> "M+Na").
+/// A sign attached to the M ("M+", "2M-") is kept: it is the molecular ion.
 fn clean_adduct(adduct: &str) -> String {
-    // `.replace_all` renvoie un `Cow` (Copy on Write), `.into_owned()` en fait une `String` mutable.
+    // `.replace_all` returns a `Cow` (Copy on Write), `.into_owned()` turns it into a mutable `String`.
     let mut cleaned = crate::globals_vars::SUB_ADDUCT_PATTERN.replace_all(adduct, "").into_owned();
-    // Remplacement de sub_signe_end_adduct_pattern: r"(?<!M)(\-|\+)$"
+    // Replacement for sub_sign_end_adduct_pattern: r"(?<!M)(\-|\+)$"
     if (cleaned.ends_with('+') || cleaned.ends_with('-')) && !cleaned.ends_with("M+") && !cleaned.ends_with("M-") {
-        cleaned.pop(); // Retire très efficacement le dernier caractère de la chaîne.
+        cleaned.pop(); // Removes the last character of the string very efficiently.
     }
     cleaned
 }
 
-/// Vrai si le texte est un adduit des tables (adduct_to_convert.csv), quelle que soit son écriture.
+/// True if the text is an adduct of the tables (adduct_to_convert.csv), however it is written.
 fn is_known_adduct(text: &str, context: &super::NormalizerContext) -> bool {
     let key = standardize_adduct_key(&clean_adduct(text));
     context.adduct_pos.contains_key(&key) || context.adduct_neg.contains_key(&key)
-        // Ou écrit sous la forme complète d'un adduit, entre crochets avec sa charge ("[M]-", "[M+HCOOH-H]-") :
-        // un mot de nom ordinaire n'a jamais cette forme. Le même adduit dans le champ d'adduit est gardé
-        // (normalize_adduct, forme standard) : sans ça, le MGF GNPS ("dapsone [M]-") perdait l'adduit que
-        // JSON et MSP gardent.
+        // Or written as a complete adduct, in brackets with its charge ("[M]-", "[M+HCOOH-H]-"):
+        // an ordinary name word never has this form. The same adduct in the adduct field is kept
+        // (normalize_adduct, standard form): without this, the GNPS MGF ("dapsone [M]-") lost the adduct that
+        // JSON and MSP keep.
         || BRACKETED_ADDUCT.is_match(text.trim())
 }
 
 static BRACKETED_ADDUCT: once_cell::sync::Lazy<regex::Regex> =
     once_cell::sync::Lazy::new(|| regex::Regex::new(r"^\[\d*M[^\]\s]*\]\d*[+-]$").unwrap());
 
-/// Adduit écrit à la fin du nom quand le champ adduit est vide.
+/// Adduct written at the end of the name when the adduct field is empty.
 ///
-/// Cas du MGF de GNPS : pas de champ adduit, le nom se termine par l'adduit ("Hectochlorin M+Na",
-/// "Cyclomarin A M+H-H2O"). Vaut pour tout fichier qui fait pareil. Le dernier mot du nom est pris
-/// comme adduit seulement s'il en a la forme (un M suivi d'un signe) ET s'il est dans les tables
-/// d'adduits : un nom ordinaire n'est jamais coupé. L'adduit est alors retiré du nom ("Hectochlorin"),
-/// comme dans les exports JSON et MSP de GNPS. Un adduit déjà renseigné n'est jamais remplacé, et les
-/// spectres GC (sans adduit) ne sont pas touchés. L'adduit trouvé passe ensuite par les mêmes contrôles
-/// que les autres (normalisation, mode d'ionisation, cohérence avec le m/z du précurseur).
+/// Case of the GNPS MGF: no adduct field, the name ends with the adduct ("Hectochlorin M+Na",
+/// "Cyclomarin A M+H-H2O"). Applies to any file doing the same. The last word of the name is taken
+/// as the adduct only if it has the form of one (an M followed by a sign) AND it is in the adduct
+/// tables: an ordinary name is never cut. The adduct is then removed from the name ("Hectochlorin"),
+/// as in the GNPS JSON and MSP exports. An adduct already filled in is never replaced, and
+/// GC spectra (without adduct) are not touched. The adduct found then goes through the same checks
+/// as the others (normalization, ionization mode, consistency with the precursor m/z).
 pub fn adduct_from_name_if_missing(mut metadata_dict: HashMap<String, String>, context: &super::NormalizerContext) -> HashMap<String, String> {
     if !metadata_dict.get("PRECURSORTYPE").map_or(true, |a| a.trim().is_empty()) {
         return metadata_dict;
@@ -127,10 +127,10 @@ pub fn adduct_from_name_if_missing(mut metadata_dict: HashMap<String, String>, c
     metadata_dict
 }
 
-/// Adduit écrit après la structure, dans SMILES, INCHI ou INCHIKEY ("InChI=1S/... [M-H]-", GNPS INCHI_AUX) :
-/// retiré du champ, pour que la structure reste lisible, et renvoyé. Il ne sert que si l'adduit n'a été trouvé
-/// nulle part ailleurs (champ d'adduit, fin du nom) : voir values_normalizer, étape 8.
-/// Seulement un adduit connu (tables FragHub), séparé de la structure par un espace.
+/// Adduct written after the structure, in SMILES, INCHI or INCHIKEY ("InChI=1S/... [M-H]-", GNPS INCHI_AUX):
+/// removed from the field, so that the structure stays readable, and returned. It is used only if the adduct was found
+/// nowhere else (adduct field, end of the name): see values_normalizer, step 8.
+/// Only a known adduct (FragHub tables), separated from the structure by a space.
 pub fn adduct_from_structure_fields(mut metadata_dict: HashMap<String, String>, context: &super::NormalizerContext) -> (HashMap<String, String>, Option<String>) {
     let mut found: Option<String> = None;
     for key in ["INCHI", "SMILES", "INCHIKEY"] {
@@ -150,12 +150,12 @@ pub fn adduct_from_structure_fields(mut metadata_dict: HashMap<String, String>, 
     (metadata_dict, found)
 }
 
-/// Forme écrite d'un adduit absent des tables : "[" + adduit nettoyé + "]" + charge.
+/// Written form of an adduct missing from the tables: "[" + cleaned adduct + "]" + charge.
 ///
-/// La charge est celle du texte d'origine (après le dernier "]", ou signe final sans crochets :
-/// "M+CH3COO-"), sinon celle du mode d'ionisation ("+" / "-"), sinon elle est omise.
-/// Un signe collé au M ("M+", "2M-") est la charge de l'ion moléculaire : "[M]+", "[2M]-".
-/// Un adduit vide reste vide.
+/// The charge is that of the original text (after the last "]", or final sign without brackets:
+/// "M+CH3COO-"), otherwise that of the ionization mode ("+" / "-"), otherwise it is omitted.
+/// A sign attached to the M ("M+", "2M-") is the charge of the molecular ion: "[M]+", "[2M]-".
+/// An empty adduct stays empty.
 fn unknown_adduct_form(original: &str, cleaned: &str, ion_mode: &str) -> String {
     if cleaned.is_empty() {
         return String::new();
@@ -167,7 +167,7 @@ fn unknown_adduct_form(original: &str, cleaned: &str, ion_mode: &str) -> String 
     let written = match original.rfind(']') {
         Some(close) => original[close + 1..].trim().to_string(),
         None => {
-            // Sans crochets : le nettoyage a pu retirer un signe final, c'est la charge écrite
+            // Without brackets: cleaning may have removed a final sign, which is the written charge
             let stripped = crate::globals_vars::SUB_ADDUCT_PATTERN.replace_all(original, "");
             stripped.get(cleaned.len()..).unwrap_or("").trim().to_string()
         }
@@ -208,50 +208,50 @@ mod tests {
     }
 
     #[test]
-    fn adduit_connu_inchange() {
+    fn known_adduct_unchanged() {
         assert_eq!(adduct("[M+H]+", "positive"), "[M+H]+");
         assert_eq!(adduct("M+H", ""), "[M+H]+");
     }
 
     #[test]
-    fn adduit_inconnu_garde_crochets_et_charge() {
-        // Cas réels de l'échantillon (MoNA, MassBank, GNPS)
+    fn unknown_adduct_keeps_brackets_and_charge() {
+        // Real cases from the sample (MoNA, MassBank, GNPS)
         assert_eq!(adduct("[M+HCOOH-H]-", "negative"), "[M+HCOOH-H]-");
         assert_eq!(adduct("[M+Hac-H]-", "negative"), "[M+Hac-H]-");
         assert_eq!(adduct("[4M+Ca]2+", "positive"), "[4M+Ca]2+");
         assert_eq!(adduct("[M-C3H6NO2]-", "negative"), "[M-C3H6NO2]-");
-        // Sans crochets ni charge : charge prise du mode d'ionisation
+        // No brackets nor charge: charge taken from the ionization mode
         assert_eq!(adduct("M-H1", "negative"), "[M-H1]-");
         assert_eq!(adduct("M+NH3", "positive"), "[M+NH3]+");
         assert_eq!(adduct("M+NH3", ""), "[M+NH3]");
-        // Sans crochets, signe final écrit
+        // No brackets, final sign written
         assert_eq!(adduct("M+CH3COO-", "negative"), "[M+CH3COO]-");
-        // Ion moléculaire
+        // Molecular ion
         assert_eq!(adduct("M", "positive"), "[M]+");
         assert_eq!(adduct("M+", ""), "[M]+");
-        // Vide : reste vide
+        // Empty: stays empty
         assert_eq!(adduct("", "positive"), "");
     }
 
     #[test]
-    fn adduit_d_un_nom_vide_comme_0_toujours_lu() {
-        // MGF GNPS (CCMSLIB00016152613) : nom "0 [M-H]-", pas de champ d'adduit ; "0 ..." est une valeur vide
-        let ctx = context_reel_reduit();
+    fn adduct_of_empty_like_0_name_still_read() {
+        // GNPS MGF (CCMSLIB00016152613): name "0 [M-H]-", no adduct field; "0 ..." is an empty value
+        let ctx = reduced_real_context();
         let m: HashMap<String, String> = [("NAME", "0 [M-H]-"), ("PRECURSORTYPE", ""), ("IONMODE", "Negative"), ("FILENAME", "ALL_GNPS.mgf"),
             ("INCHI", "InChI=1S/C10H14N5O6P/c1-5-3-15(10(17)12-9(5)16)8-2-6(13-14-11)7(21-8)4-20-22(18)19/h3,6-8,22H,2,4H2,1H3,(H,18,19)(H,12,16,17)"),
             ("PRECURSORMZ", "330.06"), ("SMILES", ""), ("INCHIKEY", ""), ("INSTRUMENTTYPE", ""), ("MSLEVEL", "2")]
             .iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
         let mut reason = None;
-        let out = crate::normalizer::values_normalizer::normalize_values(m, &mut reason, &ctx).expect("gardé");
+        let out = crate::normalizer::values_normalizer::normalize_values(m, &mut reason, &ctx).expect("kept");
         assert_eq!(out["PRECURSORTYPE"], "[M-H]-");
         assert_eq!(out["NAME"], "");
     }
 
     #[test]
-    fn adduit_ecrit_apres_la_structure() {
-        let ctx = context_reel_reduit();
+    fn adduct_written_after_the_structure() {
+        let ctx = reduced_real_context();
         let inchi = "InChI=1S/C10H14N5O6P/c1-5-3-15(10(17)12-9(5)16)8-2-6(13-14-11)7(21-8)4-20-22(18)19/h3,6-8,22H,2,4H2,1H3,(H,18,19)(H,12,16,17)";
-        // m/z du précurseur cohérent avec l'adduit attendu (sinon la vérification adduit / m/z le change)
+        // Precursor m/z consistent with the expected adduct (otherwise the adduct / m/z check changes it)
         let base = |name: &str, adduct: &str, inchi_field: &str| -> HashMap<String, String> {
             let mz = if adduct.contains("Cl") || name.contains("Cl") { "366.0373" } else { "330.0607" };
             [("NAME", name), ("PRECURSORTYPE", adduct), ("IONMODE", "Negative"), ("FILENAME", "a.mgf"), ("INCHI", inchi_field),
@@ -259,33 +259,33 @@ mod tests {
                 .iter().map(|(a, b)| (a.to_string(), b.to_string())).collect()
         };
         let mut reason = None;
-        // Adduit seulement après l'InChI : repris, et l'InChI redevient lisible
-        let out = crate::normalizer::values_normalizer::normalize_values(base("Truc", "", &format!("{inchi} [M-H]-")), &mut reason, &ctx).expect("gardé");
+        // Adduct only after the InChI: taken, and the InChI becomes readable again
+        let out = crate::normalizer::values_normalizer::normalize_values(base("Truc", "", &format!("{inchi} [M-H]-")), &mut reason, &ctx).expect("kept");
         assert_eq!(out["PRECURSORTYPE"], "[M-H]-");
         assert_eq!(out["INCHI"], inchi);
-        // Adduit déjà donné ailleurs (champ d'adduit) : c'est lui qui reste ; l'InChI est quand même nettoyé
-        let out = crate::normalizer::values_normalizer::normalize_values(base("Truc", "[M+Cl]-", &format!("{inchi} [M-H]-")), &mut reason, &ctx).expect("gardé");
+        // Adduct already given elsewhere (adduct field): that one stays; the InChI is cleaned anyway
+        let out = crate::normalizer::values_normalizer::normalize_values(base("Truc", "[M+Cl]-", &format!("{inchi} [M-H]-")), &mut reason, &ctx).expect("kept");
         assert_eq!(out["PRECURSORTYPE"], "[M+Cl]-");
         assert_eq!(out["INCHI"], inchi);
-        // Adduit à la fin du nom : prioritaire sur celui de la structure
-        let out = crate::normalizer::values_normalizer::normalize_values(base("Truc [M+Cl]-", "", &format!("{inchi} [M-H]-")), &mut reason, &ctx).expect("gardé");
+        // Adduct at the end of the name: takes priority over the structure one
+        let out = crate::normalizer::values_normalizer::normalize_values(base("Truc [M+Cl]-", "", &format!("{inchi} [M-H]-")), &mut reason, &ctx).expect("kept");
         assert_eq!(out["PRECURSORTYPE"], "[M+Cl]-");
-        // Décalage de masse ("- 14.016 Da") : ce n'est pas un adduit, rien n'est repris
+        // Mass offset ("- 14.016 Da"): not an adduct, nothing is taken
         let (m, a) = adduct_from_structure_fields(base("Truc", "", &format!("{inchi} - 14.016 Da")), &ctx);
         assert!(a.is_none());
         assert!(m["INCHI"].ends_with("Da"));
     }
 
     #[test]
-    fn adduit_complet_entre_crochets_lu_dans_le_nom() {
-        // MGF GNPS (CCMSLIB00012870046) : "dapsone [M]-", absent des tables mais écrit sous forme d'adduit
-        let ctx = context_reel_reduit();
+    fn full_bracketed_adduct_read_from_name() {
+        // GNPS MGF (CCMSLIB00012870046): "dapsone [M]-", missing from the tables but written as an adduct
+        let ctx = reduced_real_context();
         let m: HashMap<String, String> = [("NAME", "dapsone [M]-"), ("PRECURSORTYPE", ""), ("FILENAME", "ALL_GNPS.mgf")]
             .iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
         let out = adduct_from_name_if_missing(m, &ctx);
         assert_eq!(out["PRECURSORTYPE"], "[M]-");
         assert_eq!(out["NAME"], "dapsone");
-        // Mots ordinaires : jamais pris
+        // Ordinary words: never taken
         for name in ["Vitamin [M]", "Compound M-", "Truc [X]-", "Peptide [Met]-"] {
             let m: HashMap<String, String> = [("NAME", name), ("PRECURSORTYPE", ""), ("FILENAME", "a.mgf")]
                 .iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
@@ -293,8 +293,8 @@ mod tests {
         }
     }
 
-    fn context_reel_reduit() -> super::super::NormalizerContext {
-        // Quelques adduits des tables, sous leur clé standardisée (comme loading_db.rs)
+    fn reduced_real_context() -> super::super::NormalizerContext {
+        // A few adducts of the tables, under their standardized key (as loading_db.rs)
         let mut pos = HashMap::new();
         for (k, v) in [("M+H", "[M+H]+"), ("M+Na", "[M+Na]+"), ("M+H-H2O", "[M+H-H2O]+"), ("M+", "[M]+"), ("2M+Na", "[2M+Na]+")] {
             pos.insert(standardize_adduct_key(k), v.to_string());
@@ -315,45 +315,45 @@ mod tests {
         m.insert("PRECURSORTYPE".to_string(), adduct.to_string());
         m.insert("FILENAME".to_string(), "ALL_GNPS.mgf".to_string());
         m.insert("INSTRUMENTTYPE".to_string(), inst.to_string());
-        let m = adduct_from_name_if_missing(m, &context_reel_reduit());
+        let m = adduct_from_name_if_missing(m, &reduced_real_context());
         (m["NAME"].clone(), m["PRECURSORTYPE"].clone())
     }
 
     #[test]
-    fn adduit_lu_a_la_fin_du_nom() {
-        // Noms réels du MGF GNPS
+    fn adduct_read_at_end_of_name() {
+        // Real names from the GNPS MGF
         assert_eq!(from_name("3-Des-Microcystein_LR M+H", "", "LC-ESI-qTof"), ("3-Des-Microcystein_LR".into(), "M+H".into()));
         assert_eq!(from_name("Cyclomarin A M+H-H2O", "", ""), ("Cyclomarin A".into(), "M+H-H2O".into()));
         assert_eq!(from_name("Hectochlorin M+Na", "", ""), ("Hectochlorin".into(), "M+Na".into()));
         assert_eq!(from_name("unpublished peptide from CNL 643 M+H", "", ""), ("unpublished peptide from CNL 643".into(), "M+H".into()));
-        // Autres écritures
+        // Other spellings
         assert_eq!(from_name("Glucose [M-H]-", "", ""), ("Glucose".into(), "[M-H]-".into()));
         assert_eq!(from_name("Glucose (M+Na)", "", ""), ("Glucose".into(), "(M+Na)".into()));
         assert_eq!(from_name("Truc 2M+Na  ", "", ""), ("Truc".into(), "2M+Na".into()));
-        // Normalisé ensuite comme tout adduit
+        // Then normalized like any adduct
         let mut m = HashMap::new();
         m.insert("PRECURSORTYPE".to_string(), "M+H-H2O".to_string());
         m.insert("FILENAME".to_string(), "a.mgf".to_string());
         m.insert("INSTRUMENTTYPE".to_string(), "".to_string());
-        assert_eq!(normalize_adduct(m, &context_reel_reduit())["PRECURSORTYPE"], "[M+H-H2O]+");
+        assert_eq!(normalize_adduct(m, &reduced_real_context())["PRECURSORTYPE"], "[M+H-H2O]+");
     }
 
     #[test]
-    fn nom_sans_adduit_inchange() {
-        // Dernier mot qui n'est pas un adduit des tables, ou nom d'un seul mot
+    fn name_without_adduct_unchanged() {
+        // Last word that is not an adduct of the tables, or single-word name
         assert_eq!(from_name("Vitamin M", "", ""), ("Vitamin M".into(), "".into()));
         assert_eq!(from_name("Compound X-M+Zz", "", ""), ("Compound X-M+Zz".into(), "".into()));
         assert_eq!(from_name("Tryptophan", "", ""), ("Tryptophan".into(), "".into()));
         assert_eq!(from_name("M+H", "", ""), ("M+H".into(), "".into()));
         assert_eq!(from_name("Acide 2-amino-3-methyl", "", ""), ("Acide 2-amino-3-methyl".into(), "".into()));
-        // Adduit déjà renseigné : ni l'adduit ni le nom ne changent
+        // Adduct already filled in: neither the adduct nor the name change
         assert_eq!(from_name("Hectochlorin M+Na", "[M+H]+", ""), ("Hectochlorin M+Na".into(), "[M+H]+".into()));
-        // Spectre GC : pas touché
+        // GC spectrum: not touched
         assert_eq!(from_name("Hectochlorin M+Na", "", "GC-EI-TOF"), ("Hectochlorin M+Na".into(), "".into()));
     }
 
     #[test]
-    fn spectre_gc_non_touche() {
+    fn gc_spectrum_not_touched() {
         let mut m = HashMap::new();
         m.insert("PRECURSORTYPE".to_string(), "M-H1".to_string());
         m.insert("FILENAME".to_string(), "a.msp".to_string());

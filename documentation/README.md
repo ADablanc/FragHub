@@ -17,7 +17,7 @@ This folder describes how FragHub is built and how it works inside. To use FragH
 
 The two `.drawio` files are diagrams made with [draw.io](https://www.drawio.com/) (also called diagrams.net). Each one has several pages: an overview, then one page per part, with the source files, what each step does and why a spectrum can be deleted. To open them with their clickable links between pages, use [app.diagrams.net](https://app.diagrams.net/) (*File > Open from > Device*), the draw.io desktop application, or the draw.io extension of VS Code or JetBrains IDEs.
 
-The pictures below are snapshots of each page, so you can see what is inside without draw.io. The diagrams are written in French. Click a picture to open it at full size.
+The pictures below are snapshots of each page, so you can see what is inside without draw.io. Click a picture to open it at full size.
 
 ### Back-end: the processing engine (Rust)
 

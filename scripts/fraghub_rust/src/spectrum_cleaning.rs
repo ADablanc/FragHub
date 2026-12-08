@@ -9,28 +9,28 @@ use csv::WriterBuilder;
 use std::io::{BufWriter, Write};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// Moteur principal de nettoyage et de filtrage d'une liste de spectres.
+/// Main engine for cleaning and filtering a list of spectra.
 ///
-/// Pour un développeur Python : Ce module coordonne toutes les étapes de nettoyage
-/// (normalisation, filtres, calcul de l'entropie) pour un gros paquet (chunk) de spectres.
-/// Observez l'utilisation élégante des `Result<Ok, Err>` (où `Err` capture le spectre rejeté ET son motif).
-/// Les spectres rejetés sont ensuite extraits et sauvegardés directement dans des fichiers CSV "DELETED_SPECTRUMS" 
-/// à la volée, sans interrompre le flux principal des spectres valides (`Ok`).
+/// For a Python developer: this module coordinates all cleaning steps
+/// (normalization, filters, entropy calculation) for a big chunk of spectra.
+/// Note the elegant use of `Result<Ok, Err>` (where `Err` captures the rejected spectrum AND its reason).
+/// Rejected spectra are then extracted and saved directly into "DELETED_SPECTRUMS" CSV files 
+/// on the fly, without interrupting the main flow of valid spectra (`Ok`).
 ///
 /// # Arguments
-/// * `py` (Python) : Le token d'accès au GIL.
-/// * `spectrum_list` (Vec<Spectrum>) : Liste de spectres à nettoyer.
-/// * `output_directory` (String) : Répertoire de sortie (pour y sauvegarder les spectres supprimés).
-/// * `ordered_columns` (Vec<String>) : Liste des colonnes pour le CSV de sortie.
-/// * `deletion_report` (&mut crate::deletion_report::DeletionReport) : Structure mutable pour suivre le compteur des suppressions.
-/// * `parameters_dict` (&std::collections::HashMap<String, f64>) : Paramètres utilisateurs (seuils, filtres activés...).
-/// * `progress_callback` (Option<PyObject>) : Callback de progression.
-/// * `total_items_callback` (Option<PyObject>) : Callback du nombre total.
-/// * `prefix_callback` (Option<PyObject>) : Callback du préfixe.
-/// * `item_type_callback` (Option<PyObject>) : Callback du type d'élément.
+/// * `py` (Python) : The GIL access token.
+/// * `spectrum_list` (Vec<Spectrum>) : List of spectra to clean.
+/// * `output_directory` (String) : Output directory (where the deleted spectra are saved).
+/// * `ordered_columns` (Vec<String>) : List of columns for the output CSV.
+/// * `deletion_report` (&mut crate::deletion_report::DeletionReport) : Mutable structure tracking the deletion counters.
+/// * `parameters_dict` (&std::collections::HashMap<String, f64>) : User parameters (thresholds, enabled filters...).
+/// * `progress_callback` (Option<PyObject>) : Progress callback.
+/// * `total_items_callback` (Option<PyObject>) : Total count callback.
+/// * `prefix_callback` (Option<PyObject>) : Prefix callback.
+/// * `item_type_callback` (Option<PyObject>) : Item type callback.
 ///
 /// # Returns
-/// * `PyResult<Vec<Spectrum>>` : La liste filtrée contenant uniquement les spectres valides.
+/// * `PyResult<Vec<Spectrum>>` : The filtered list containing only the valid spectra.
 pub fn spectrum_cleaning_processing(
     py: Python,
     spectrum_list: Vec<Spectrum>,
@@ -47,7 +47,7 @@ pub fn spectrum_cleaning_processing(
 
     let total_items = spectrum_list.len();
 
-    // ⚠️ ORDRE CRITIQUE POUR VUE.JS
+    // ⚠️ ORDER IS CRITICAL FOR VUE.JS
     if let Some(cb) = &total_items_callback { cb.call1(py, (total_items,))?; }
     if let Some(cb) = &prefix_callback { cb.call1(py, ("cleaning spectrums:",))?; }
     if let Some(cb) = &item_type_callback { cb.call1(py, ("spectra",))?; }
@@ -63,24 +63,24 @@ pub fn spectrum_cleaning_processing(
         }
     };
 
-    // 2. Traitement Multithreadé (Rayon)
+    // 2. Multi-threaded processing (Rayon)
     let chunk_size = 2000;
     let mut processed = 0;
 
-    // CORRECTION : On stocke maintenant un tuple (metadata, peaks) pour ne pas perdre les pics !
+    // FIX: a (metadata, peaks) tuple is now stored so the peaks are not lost!
     let mut kept_spectra = Vec::new();
-    // Spectres supprimés : écrits dans DELETED_SPECTRUMS après chaque paquet, puis libérés (avant, ils restaient
-    // tous en mémoire jusqu'à la fin de l'étape : plusieurs Go sur une base complète). Les fichiers sont identiques :
-    // mêmes lignes, dans le même ordre (ordre des paquets), en-tête écrit au premier paquet d'un motif.
+    // Deleted spectra: written to DELETED_SPECTRUMS after each chunk, then freed (previously, they all stayed
+    // in memory until the end of the step: several GB on a full database). The files are identical:
+    // same lines, in the same order (chunk order), header written with the first chunk of a reason.
     let mut deleted_counts: HashMap<String, usize> = HashMap::new();
     let del_dir = Path::new(&output_directory).join("DELETED_SPECTRUMS");
     let written = AtomicUsize::new(0);
 
-    // Les spectres sont DÉPLACÉS paquet par paquet (et non copiés) : chaque paquet est libéré
-    // dès qu'il est traité, en parallèle, au lieu de libérer toute la liste d'un coup à la fin.
+    // Spectra are MOVED chunk by chunk (not copied): each chunk is freed
+    // as soon as it is processed, in parallel, instead of freeing the whole list at once at the end.
     let mut remaining = spectrum_list.into_iter();
     loop {
-        crate::stop::check()?; // arrêt demandé (stop.rs)
+        crate::stop::check()?; // stop requested (stop.rs)
         let chunk: Vec<Spectrum> = remaining.by_ref().take(chunk_size).collect();
         if chunk.is_empty() {
             break;
@@ -95,7 +95,7 @@ pub fn spectrum_cleaning_processing(
                 }
 
                 let mut deletion_reason = None;
-                // Appel du Normalizer AVEC le contexte
+                // Call the Normalizer WITH the context
                 let metadata_opt = crate::normalizer::values_normalizer::normalize_values(meta.clone(), &mut deletion_reason, &context);
 
                 if let Some(mut valid_meta) = metadata_opt {
@@ -112,7 +112,7 @@ pub fn spectrum_cleaning_processing(
                                 let replaced = matched_str.replace(',', ".");
                                 if let Ok(val) = replaced.parse::<f64>() {
                                     if val <= 0.0 { return Err((valid_meta, "spectrum deleted because precursor mz is less than or equal to zero.".to_string())); }
-                                    // On écrit la valeur corrigée (virgule -> point), pas le texte d'origine
+                                    // The corrected value is written (comma -> point), not the original text
                                     valid_meta.insert("PRECURSORMZ".to_string(), replaced);
                                     float_pmz = Some(val);
                                 } else { return Err((valid_meta, "spectrum deleted because precursor mz field is empty or contains invalid characters (not a floating number).".to_string())); }
@@ -120,13 +120,13 @@ pub fn spectrum_cleaning_processing(
                         } else { return Err((valid_meta, "spectrum deleted because precursor mz field is empty or contains invalid characters (not a floating number).".to_string())); }
                     }
 
-                    // Filtrage des pics (les pics du spectre sont repris tels quels, sans copie)
-                    // Les pics inutilisables (m/z ou intensité NaN, infinie, <= 0) sont retirés AVANT le tri :
-                    // un NaN rend la comparaison incohérente et peut faire planter le tri.
+                    // Peak filtering (the spectrum's peaks are taken as is, without copying)
+                    // Unusable peaks (NaN, infinite, <= 0 m/z or intensity) are removed BEFORE sorting:
+                    // a NaN makes the comparison inconsistent and can crash the sort.
                     let mut peaks = crate::peaks_filters::filters::remove_non_positive_peaks(spec_peaks);
                     peaks.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
 
-                    // Charge du précurseur lue dans l'adduit normalisé ("[M+2H]2+" -> 2) ; 1 si l'adduit n'est pas lisible.
+                    // Precursor charge read from the normalized adduct ("[M+2H]2+" -> 2); 1 if the adduct is not readable.
                     let charge = valid_meta.get("PRECURSORTYPE")
                         .and_then(|a| crate::adduct_mass_calculator::adduct_nmol_and_charge(a))
                         .map_or(1, |(_, z)| z);
@@ -139,7 +139,7 @@ pub fn spectrum_cleaning_processing(
                         return Err((valid_meta, reason));
                     }
 
-                    // Calcul de l'entropie
+                    // Entropy calculation
                     let intensities: Vec<f64> = peaks.iter().map(|p| p.1).collect();
                     let entropy = crate::peaks_filters::entropy_calculation::entropy_calculation(&intensities);
                     valid_meta.insert("ENTROPY".to_string(), format!("{:.8}", entropy));
@@ -151,21 +151,21 @@ pub fn spectrum_cleaning_processing(
                         }
                     }
 
-                    // SPLASH des pics ÉCRITS (après les filtres), à la place de celui des pics du fichier, calculé à
-                    // l'étape « Generating SPLASH IDs » et qui a servi à la vérification des mises à jour
-                    // (updates.json garde les SPLASH des pics du fichier). Avant, le SPLASH écrit ne correspondait
-                    // plus aux pics écrits dès qu'un filtre en retirait, et deux spectres devenus identiques après
-                    // filtrage gardaient deux SPLASH : ils n'étaient pas dédoublonnés (SPLASH + InChIKey).
-                    // Les spectres supprimés gardent, dans DELETED_SPECTRUMS, le SPLASH des pics de leur fichier.
+                    // SPLASH of the WRITTEN peaks (after the filters), replacing the one of the file's peaks, computed at
+                    // the "Generating SPLASH IDs" step and used for the update check
+                    // (updates.json keeps the SPLASH of the file's peaks). Previously, the written SPLASH no longer matched
+                    // the written peaks as soon as a filter removed some, and two spectra that became identical after
+                    // filtering kept two SPLASH: they were not deduplicated (SPLASH + InChIKey).
+                    // Deleted spectra keep, in DELETED_SPECTRUMS, the SPLASH of their file's peaks.
                     if let Some(splash) = crate::splash_generator::splash_of_peaks(&peaks) {
                         valid_meta.insert("SPLASH".to_string(), splash);
                     }
 
                     valid_meta.insert("NUM PEAKS".to_string(), peaks.len().to_string());
-                    // Les pics ne sont plus recopiés en texte dans PEAKS_LIST (ils étaient gardés deux fois en
-                    // mémoire) : le texte est fabriqué là où il est écrit (crate::spectrum::peaks_text).
+                    // Peaks are no longer copied as text into PEAKS_LIST (they were kept twice in
+                    // memory): the text is built where it is written (crate::spectrum::peaks_text).
 
-                    // CORRECTION : On retourne les métadonnées ET les pics filtrés
+                    // FIX: the metadata AND the filtered peaks are returned
                     Ok((valid_meta, peaks))
                 } else {
                     Err((meta, deletion_reason.unwrap_or_else(|| "Unknown deletion reason".to_string())))
@@ -173,11 +173,11 @@ pub fn spectrum_cleaning_processing(
             }).collect()
         });
 
-        // Répartition des succès et des erreurs
+        // Split successes and errors
         let mut deleted_chunk: Vec<(String, Vec<HashMap<String, String>>)> = Vec::new();
         for res in results {
             match res {
-                Ok((meta, peaks)) => kept_spectra.push((meta, peaks)), // CORRECTION : on sauvegarde le tuple
+                Ok((meta, peaks)) => kept_spectra.push((meta, peaks)), // FIX: the tuple is saved
                 Err((mut meta, reason)) => {
                     meta.insert("DELETION_REASON".to_string(), reason.clone());
                     match deleted_chunk.iter_mut().find(|(r, _)| *r == reason) {
@@ -187,8 +187,8 @@ pub fn spectrum_cleaning_processing(
                 }
             }
         }
-        // Écriture des suppressions de ce paquet : premier paquet d'un motif comme avant (ajout au fichier existant
-        // seulement en mise à jour), paquets suivants ajoutés à la suite
+        // Writing this chunk's deletions: first chunk of a reason as before (appended to the existing file
+        // only in update mode), following chunks appended after it
         if !deleted_chunk.is_empty() {
             fs::create_dir_all(&del_dir)?;
             let (first, next): (Vec<_>, Vec<_>) = deleted_chunk.into_iter().partition(|(r, _)| !deleted_counts.contains_key(r));
@@ -205,7 +205,7 @@ pub fn spectrum_cleaning_processing(
         if let Some(cb) = &progress_callback { cb.call1(py, (processed,))?; }
     }
 
-    // 3. Mise à jour de L'OBJET RUST DeletionReport EN DIRECT (Nativement !)
+    // 3. LIVE update of the RUST DeletionReport OBJECT (natively!)
     for (reason, &count) in &deleted_counts {
         match reason.as_str() {
             "spectrum deleted because peaks list is empty" => deletion_report.no_peaks_list += count,
@@ -213,12 +213,12 @@ pub fn spectrum_cleaning_processing(
             "spectrum deleted because precursor mz field is empty or contains invalid characters (not a floating number)." => deletion_report.no_precursor_mz += count,
             "spectrum deleted because it's entropy score is lower than the threshold selected by the user." => deletion_report.low_entropy_score += count,
             "spectrum deleted because it has neither inchi nor smiles nor inchikey" => deletion_report.no_smiles_no_inchi_no_inchikey += count,
-            // Suspects (structure d'une molécule apparentée) : comptés avec les spectres sans structure utilisable
+            // Suspects (structure of a related molecule): counted with the spectra without a usable structure
             crate::normalizer::delete_no_smiles_no_inchi::SUSPECT_REASON => deletion_report.no_smiles_no_inchi_no_inchikey += count,
             "spectrum deleted because its adduct field is empty or the value entered is not an adduct" => deletion_report.no_or_bad_adduct += count,
             "spectrum deleted because the adduct corresponds to the wrong ionization mode (neg adduct in pos ionmode)." => deletion_report.no_or_bad_adduct += count,
             "spectrum deleted because the adduct corresponds to the wrong ionization mode (pos adduct in neg ionmode)." => deletion_report.no_or_bad_adduct += count,
-            // Mode d'ionisation inconnu : compté avec les problèmes d'adduit (même rubrique du rapport)
+            // Unknown ionization mode: counted with the adduct problems (same report section)
             crate::normalizer::check_for_bad_adduct::IONMODE_MISSING_REASON => deletion_report.no_or_bad_adduct += count,
             "spectrum deleted because its number of peaks is below the threshold chosen by the user" => deletion_report.minimum_peaks_not_requiered += count,
             "spectrum deleted because peaks list is empty after removing peaks above precursor m/z" => deletion_report.all_peaks_above_precursor_mz += count,
@@ -230,7 +230,7 @@ pub fn spectrum_cleaning_processing(
 
     if let Some(cb) = &progress_callback { cb.call1(py, (total_items,))?; }
 
-    // 4. Les CSV de suppression ont été écrits au fil des paquets (voir plus haut)
+    // 4. The deletion CSVs were written chunk by chunk (see above)
     let total_deleted: usize = deleted_counts.values().sum();
     if total_deleted > 0 {
         if let Some(cb) = &total_items_callback { let _ = cb.call1(py, (total_deleted,)); }
@@ -239,9 +239,9 @@ pub fn spectrum_cleaning_processing(
     }
 
     let final_list = py.allow_threads(|| {
-        // 5. Reconstruction de la liste finale, avec une passe de « tassage » : la table des champs garde sa taille
-        // maximale après la lecture et la normalisation (champs bruts et clés internes retirés), et une liste de
-        // pics filtrée peut garder de la place réservée en trop. On rend cette place (valeurs inchangées).
+        // 5. Rebuild the final list, with a "compaction" pass: the field table keeps its maximum
+        // size after reading and normalization (raw fields and internal keys removed), and a filtered
+        // peak list may keep extra reserved space. That space is given back (values unchanged).
         kept_spectra.into_par_iter().map(|(mut meta, mut peaks)| {
             for value in meta.values_mut() {
                 value.shrink_to_fit();
@@ -255,7 +255,7 @@ pub fn spectrum_cleaning_processing(
     Ok(final_list)
 }
 
-/// Nom du fichier CSV de suppression pour un motif donné (liste inchangée).
+/// Name of the deletion CSV file for a given reason (list unchanged).
 pub(crate) fn deletion_file_name(reason: &str) -> &'static str {
     match reason {
                     "spectrum deleted because peaks list is empty" => "peaks_list_is_empty.csv",
@@ -268,7 +268,7 @@ pub(crate) fn deletion_file_name(reason: &str) -> &'static str {
                     "spectrum deleted because the adduct corresponds to the wrong ionization mode (neg adduct in pos ionmode)." => "wrong_adduct_neg_in_pos.csv",
                     "spectrum deleted because the adduct corresponds to the wrong ionization mode (pos adduct in neg ionmode)." => "wrong_adduct_pos_in_neg.csv",
                     crate::normalizer::check_for_bad_adduct::IONMODE_MISSING_REASON => "ionmode_missing_or_invalid.csv",
-                    // Étape « Mass & Adduct Correction » (mz_correction.rs)
+                    // "Mass & Adduct Correction" step (mz_correction.rs)
                     crate::mz_correction::MZ_NO_MATCHING_ADDUCT_REASON => "precursor_mz_matches_no_adduct.csv",
                     crate::mz_correction::LOW_RESOLUTION_MS2_REASON => "low_resolution_ms2.csv",
                     crate::mz_correction::MS2_CHEMICAL_CRASH_REASON => "ms2_chemical_crash_test.csv",
@@ -280,17 +280,17 @@ pub(crate) fn deletion_file_name(reason: &str) -> &'static str {
     }
 }
 
-/// Nombre de lignes préparées par paquet, et nombre de paquets préparés en parallèle avant
-/// d'être écrits (limite la mémoire utilisée par le texte en attente d'écriture).
+/// Number of rows prepared per chunk, and number of chunks prepared in parallel before
+/// being written (limits the memory used by text waiting to be written).
 const ROWS_PER_CHUNK: usize = 2000;
 const CHUNKS_PER_BATCH: usize = 64;
 
-/// Écrit les CSV de DELETED_SPECTRUMS : un fichier par motif, comme avant.
+/// Writes the DELETED_SPECTRUMS CSVs: one file per reason, as before.
 ///
-/// Le texte des lignes est préparé en parallèle par paquets (chaque paquet avec un writer CSV
-/// configuré à l'identique), puis les paquets sont écrits dans l'ordre. Un writer CSV produit
-/// exactement le même texte pour une ligne quel que soit ce qu'il a écrit avant : le fichier
-/// obtenu est donc identique, octet pour octet, à celui de l'ancienne écriture ligne par ligne.
+/// The row text is prepared in parallel in chunks (each chunk with a CSV writer
+/// configured identically), then the chunks are written in order. A CSV writer produces
+/// exactly the same text for a row whatever it wrote before: the resulting file
+/// is therefore identical, byte for byte, to the one from the old row-by-row writing.
 pub(crate) fn write_deletion_files(
     groups: Vec<(String, Vec<HashMap<String, String>>)>,
     del_dir: &Path,
@@ -303,10 +303,10 @@ pub(crate) fn write_deletion_files(
     };
     groups.into_par_iter().for_each(|(reason, group)| {
         let file_path = del_dir.join(deletion_file_name(&reason));
-        // On preserve l'historique des runs precedents (mode append, sans reset_updates) :
-        // si le fichier existe deja, on ajoute les lignes a la suite au lieu de l'ecraser.
+        // The history of previous runs is preserved (append mode, without reset_updates):
+        // if the file already exists, the rows are appended instead of overwriting it.
         let is_append = update && file_path.exists();
-        // Noté avant écriture : remis comme avant si le run s'arrête (output_guard.rs)
+        // Recorded before writing: restored as before if the run stops (output_guard.rs)
         crate::output_guard::prepare(&file_path, is_append).unwrap();
         let file = std::fs::OpenOptions::new().write(true).create(true).append(is_append).truncate(!is_append).open(&file_path).unwrap();
         let mut out = BufWriter::with_capacity(4 * 1024 * 1024, file);
@@ -345,8 +345,8 @@ pub(crate) fn write_deletion_files(
 mod tests {
     use super::*;
 
-    /// Copie exacte de l'ancienne écriture (un writer CSV directement sur le fichier, ligne par ligne).
-    fn ancienne_ecriture(groups: &[(String, Vec<HashMap<String, String>>)], del_dir: &Path, ordered_columns: &[String], update: bool) {
+    /// Exact copy of the old writing (a CSV writer directly on the file, row by row).
+    fn old_writing(groups: &[(String, Vec<HashMap<String, String>>)], del_dir: &Path, ordered_columns: &[String], update: bool) {
         for (reason, group) in groups {
             let file_path = del_dir.join(deletion_file_name(reason));
             let is_append = update && file_path.exists();
@@ -369,17 +369,17 @@ mod tests {
         }
     }
 
-    fn jeu_de_test() -> (Vec<String>, Vec<(String, Vec<HashMap<String, String>>)>) {
+    fn test_data() -> (Vec<String>, Vec<(String, Vec<HashMap<String, String>>)>) {
         let cols: Vec<String> = ["NAME", "SMILES", "COMMENT", "PEAKS_LIST"].iter().map(|s| s.to_string()).collect();
-        let pieges = ["simple", "avec\ttabulation", "avec \"guillemets\"", "multi\nligne", "", " espaces ", "é ü 中", "\"", "a;b,c"];
+        let tricky = ["simple", "avec\ttabulation", "avec \"guillemets\"", "multi\nligne", "", " espaces ", "é ü 中", "\"", "a;b,c"];
         let mut groups = Vec::new();
         for (g, reason) in ["spectrum deleted because peaks list is empty", "motif inconnu"].iter().enumerate() {
             let mut rows = Vec::new();
-            // Plus de lignes qu'un lot complet (ROWS_PER_CHUNK * CHUNKS_PER_BATCH) pour tester les lots
+            // More rows than a full batch (ROWS_PER_CHUNK * CHUNKS_PER_BATCH) to test batching
             for i in 0..(ROWS_PER_CHUNK * CHUNKS_PER_BATCH + 4321 + g) {
                 let mut m = HashMap::new();
-                m.insert("NAME".to_string(), format!("cpd {i} {}", pieges[i % pieges.len()]));
-                if i % 3 != 0 { m.insert("SMILES".to_string(), pieges[(i / 3) % pieges.len()].to_string()); }
+                m.insert("NAME".to_string(), format!("cpd {i} {}", tricky[i % tricky.len()]));
+                if i % 3 != 0 { m.insert("SMILES".to_string(), tricky[(i / 3) % tricky.len()].to_string()); }
                 m.insert("PEAKS_LIST".to_string(), "10.00000000 20.00000000\n30.00000000 40.00000000".to_string());
                 m.insert("DELETION_REASON".to_string(), reason.to_string());
                 rows.push(m);
@@ -390,17 +390,17 @@ mod tests {
     }
 
     #[test]
-    fn csv_de_suppression_identiques_a_l_ancienne_ecriture() {
+    fn deletion_csvs_identical_to_old_writing() {
         let base = std::env::temp_dir().join(format!("fraghub_deletion_test_{}", std::process::id()));
         let (old_dir, new_dir) = (base.join("old"), base.join("new"));
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(&old_dir).unwrap();
         fs::create_dir_all(&new_dir).unwrap();
-        let (cols, groups) = jeu_de_test();
+        let (cols, groups) = test_data();
 
-        // Premier run, puis un second en mode ajout (update = true, fichiers déjà présents)
+        // First run, then a second one in append mode (update = true, files already present)
         for update in [false, true] {
-            ancienne_ecriture(&groups, &old_dir, &cols, update);
+            old_writing(&groups, &old_dir, &cols, update);
             let written = AtomicUsize::new(0);
             write_deletion_files(groups.clone(), &new_dir, &cols, update, &written);
             assert_eq!(written.load(Ordering::Relaxed), groups.iter().map(|(_, g)| g.len()).sum::<usize>());
@@ -408,7 +408,7 @@ mod tests {
                 let name = deletion_file_name(reason);
                 let a = fs::read(old_dir.join(name)).unwrap();
                 let b = fs::read(new_dir.join(name)).unwrap();
-                assert!(a == b, "fichier {name} différent (update = {update})");
+                assert!(a == b, "file {name} differs (update = {update})");
             }
         }
         let _ = fs::remove_dir_all(&base);

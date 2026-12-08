@@ -1,5 +1,5 @@
 // src/loaders/json_loader.rs
-//! Lecture des fichiers JSON en tableau (format GNPS).
+//! Reads JSON files holding an array (GNPS format).
 use pyo3::prelude::*;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
@@ -11,23 +11,23 @@ use super::generate_file_hash;
 // ----------------------------------------------------------------------
 // RUST NATIVE JSON LOADER (Array Format - GNPS)
 // ----------------------------------------------------------------------
-/// Lecteur de très gros fichiers JSON.
+/// Reader for very large JSON files.
 ///
-/// Pour un développeur Python : Au lieu de faire un `json.load()` qui chargerait
-/// un fichier de 5 Go entièrement en RAM (et ferait probablement planter la machine par un OutOfMemoryError),
-/// on lit le fichier "morceau par morceau" (Chunks) grâce à un `BufReader`.
-/// On parcourt directement les octets (`bytes`) du disque pour extraire les spectres un à un très rapidement.
+/// For a Python developer: instead of a `json.load()` that would load
+/// a 5 GB file entirely into RAM (and would probably crash the machine with an OutOfMemoryError),
+/// the file is read "piece by piece" (chunks) through a `BufReader`.
+/// The bytes (`bytes`) from disk are scanned directly to extract the spectra one by one very quickly.
 ///
 /// # Arguments
 /// * `py` (Python) : Token PyO3.
-/// * `json_file_path` (&str) : Le chemin vers le fichier JSON.
-/// * `progress_callback` (Option<PyObject>) : Callback pour la progression en octets lus.
-/// * `total_items_callback` (Option<PyObject>) : Callback pour la taille totale en octets.
-/// * `prefix_callback` (Option<PyObject>) : Callback du préfixe.
-/// * `item_type_callback` (Option<PyObject>) : Callback du type d'élément ("bytes").
+/// * `json_file_path` (&str) : Path to the JSON file.
+/// * `progress_callback` (Option<PyObject>) : Callback for progress in bytes read.
+/// * `total_items_callback` (Option<PyObject>) : Callback for the total size in bytes.
+/// * `prefix_callback` (Option<PyObject>) : Prefix callback.
+/// * `item_type_callback` (Option<PyObject>) : Item type callback ("bytes").
 ///
 /// # Returns
-/// * `PyResult<Vec<String>>` : Une liste de spectres bruts sous forme de chaînes de caractères.
+/// * `PyResult<Vec<String>>` : A list of raw spectra as strings.
 pub fn load_spectrum_list_json(
     py: Python,
     json_file_path: &str,
@@ -41,7 +41,7 @@ pub fn load_spectrum_list_json(
     let filename = path.file_name().unwrap_or_default().to_string_lossy().to_string();
 
     let total_bytes = std::fs::metadata(json_file_path).map(|m| m.len()).unwrap_or(0);
-    // Progression en octets : l'interface et la ligne de commande l'affichent en MB / GB et MB/s / GB/s
+    // Progress in bytes: the interface and the command line show it in MB / GB and MB/s / GB/s
     let total_size = std::cmp::max(1, total_bytes);
 
     if let Some(cb) = &total_items_callback { let _ = cb.call1(py, (total_size, 0)); }
@@ -62,7 +62,7 @@ pub fn load_spectrum_list_json(
     let injection_prefix = format!(r#"{{"{}":"{}","{}":"{}","#, super::INJECTED_FILENAME, filename, super::INJECTED_FILEHASH, file_hash);
 
     loop {
-        crate::stop::check()?; // arrêt demandé (stop.rs)
+        crate::stop::check()?; // stop requested (stop.rs)
         let buf = match reader.fill_buf() {
             Ok(b) => b,
             Err(e) => return Err(pyo3::exceptions::PyIOError::new_err(e.to_string())),

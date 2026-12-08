@@ -1,10 +1,10 @@
-// Tests de l'interface (Vitest) : `npm test` dans GUI/, ou `python run_tests.py --gui` à la racine. Voir TESTS.md.
+// Interface tests (Vitest): `npm test` in GUI/, or `python run_tests.py --gui` at the root. See TESTS.md.
 import { defineVitestConfig } from '@nuxt/test-utils/config'
 
 export default defineVitestConfig({
   test: {
-    // Environnement Nuxt : composants montés avec Vuetify et les fonctions de Nuxt (useState...), dans un faux
-    // navigateur (happy-dom), sans Electron ni serveur Python
+    // Nuxt environment: components mounted with Vuetify and the Nuxt functions (useState...), in a fake
+    // browser (happy-dom), without Electron or the Python server
     environment: 'nuxt',
     include: ['tests/**/*.test.js'],
     setupFiles: ['tests/setup.js'],

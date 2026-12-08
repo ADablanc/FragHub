@@ -1,11 +1,11 @@
 // src/writers/mzspeclib_sender.rs
-//! Sortie mzSpecLib : les spectres de chaque bibliothèque (POS_LC, NEG_LC...) sont envoyés par paquets à un
-//! objet Python (`scripts/mzspeclib_converter.py`, classe `MzSpecLibSink`), qui les traduit en termes du
-//! vocabulaire PSI-MS et les fait écrire par la bibliothèque `mzspeclib`, en parallèle.
+//! mzSpecLib output: the spectra of each library (POS_LC, NEG_LC...) are sent in batches to a
+//! Python object (`scripts/mzspeclib_converter.py`, class `MzSpecLibSink`), which translates them into terms of the
+//! PSI-MS vocabulary and has them written by the `mzspeclib` library, in parallel.
 //!
-//! Chaque spectre est envoyé sous la forme du texte JSON d'un spectre FragHub : mêmes noms de champs et mêmes
-//! valeurs que dans la sortie JSON (`json_writer::json_map`). Aucun fichier intermédiaire : seul un paquet à
-//! la fois est en mémoire côté Python (plus ceux en cours de conversion, nombre limité par le Python).
+//! Each spectrum is sent as the JSON text of a FragHub spectrum: same field names and same
+//! values as in the JSON output (`json_writer::json_map`). No intermediate file: only one batch at
+//! a time is in memory on the Python side (plus those being converted, a number limited by Python).
 use pyo3::prelude::*;
 use rayon::prelude::*;
 use crate::spectrum::Spectrum;
@@ -13,18 +13,18 @@ use std::path::Path;
 
 use super::json_writer::json_map;
 
-/// Nombre de spectres par paquet envoyé au Python (un paquet = une tâche d'un processus de conversion).
+/// Number of spectra per batch sent to Python (one batch = one task of a conversion process).
 pub(super) const SEND_CHUNK: usize = 1000;
 
-/// Envoie les spectres des huit bibliothèques à `sink` :
-/// `sink.begin(chemin, nom, update, version de FragHub)`, puis `sink.add(liste de textes JSON)` par paquet, puis `sink.end()`.
-/// Le fichier écrit est `<sortie>/mzSpecLib/<POS|NEG>/<nom>.mzSpecLib.json` (mêmes noms qu'avant).
-/// `check_stop` est appelé entre deux paquets (bouton stop).
+/// Sends the spectra of the eight libraries to `sink`:
+/// `sink.begin(path, name, update, FragHub version)`, then `sink.add(list of JSON texts)` per batch, then `sink.end()`.
+/// The written file is `<output>/mzSpecLib/<POS|NEG>/<name>.mzSpecLib.json` (same names as before).
+/// `check_stop` is called between two batches (stop button).
 #[allow(clippy::too_many_arguments)]
 pub fn sending_mzspeclib_processing(
     py: Python, update: bool, libs: &crate::splitter::Libraries, ordered_columns: &[String], output_directory: &str, sink: &PyObject, check_stop: &dyn Fn() -> PyResult<()>, progress_callback: Option<PyObject>, total_items_callback: Option<PyObject>, prefix_callback: Option<PyObject>, item_type_callback: Option<PyObject>,
 ) -> PyResult<()> {
-    // Injection directe (DI) écrite avec le LC : pas de fichier DI (le rapport garde LC et DI séparés)
+    // Direct injection (DI) written with LC: no DI file (the report keeps LC and DI separate)
     let out = libs.output_tables();
     let tasks: [(&[&Spectrum], &str, &str); 8] = [
         (&out.pos_lc, "POS_LC", "POS"),
@@ -44,8 +44,8 @@ pub fn sending_mzspeclib_processing(
     if let Some(cb) = &total_items_callback { cb.call1(py, (total_items, 0))?; }
 
     let mut done = 0usize;
-    // Octets écrits : c'est le Python qui écrit les fichiers, on regarde donc leur taille sur le disque (ce qu'ils
-    // ont gagné depuis le début de leur écriture). Envoyés avec le nombre de spectres : affichés en MB/s, GB/s.
+    // Bytes written: Python writes the files, so their size on disk is watched (what they
+    // have gained since the start of their writing). Sent with the number of spectra: shown in MB/s, GB/s.
     let size_of = |p: &Path| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
     let mut finished_bytes = 0u64;
     for (data_list, name, mode) in tasks.iter() {
@@ -59,7 +59,7 @@ pub fn sending_mzspeclib_processing(
                 let _ = sink.call_method0(py, "abort");
                 return Err(e);
             }
-            // Mise en forme en parallèle, sans le GIL ; texte compact (le Python le relit avec json.loads)
+            // Parallel formatting, without the GIL; compact text (Python reads it back with json.loads)
             let texts: Vec<String> = py.allow_threads(|| {
                 chunk.par_iter().map(|spec| serde_json::Value::Object(json_map(spec, ordered_columns)).to_string()).collect()
             });

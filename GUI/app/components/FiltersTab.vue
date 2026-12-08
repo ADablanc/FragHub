@@ -72,7 +72,7 @@ import { useNumberFields } from '~/composables/useNumberFields'
 
 const parameters = useState('parameters')
 
-// La liste EXACTE issue du code Python
+// The EXACT list from the Python code
 const filters = [
   {
     id: 'normalize_intensity',
@@ -149,7 +149,7 @@ const initDefaults = () => {
 
 initDefaults()
 
-// Champs numériques (virgule décimale acceptée ; saisie invalide signalée, jamais envoyée au serveur)
+// Numeric fields (decimal comma accepted; invalid input flagged, never sent to the server)
 const { texts, update, errorOf } = useNumberFields(filters.flatMap((f) => (f.params || []).map((p) => p.key)))
 
 </script>
@@ -160,9 +160,9 @@ const { texts, update, errorOf } = useNumberFields(filters.flatMap((f) => (f.par
   transform-origin: center left;
 }
 
-/* Les lignes ont été supprimées ici pour un look sans séparation */
+/* The lines were removed here for a look without separators */
 .filter-row {
-  margin-bottom: 4px; /* On garde juste un petit espacement pour la lisibilité */
+  margin-bottom: 4px; /* Just keep a small spacing for readability */
 }
 
 .param-input :deep(input) {

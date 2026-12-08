@@ -1,38 +1,38 @@
 # -*- coding: utf-8 -*-
 """
-Recalcule les classes NPClassifier (NPCLASS_PATHWAY, NPCLASS_SUPERCLASS, NPCLASS_CLASS) de la base interne
+Recomputes the NPClassifier classes (NPCLASS_PATHWAY, NPCLASS_SUPERCLASS, NPCLASS_CLASS) of the internal database
 (datas/internal_databases.parquet).
 
-Pourquoi : les modèles NP-Classifier V1 (datas/npclassifier_models) ont été entraînés avec les empreintes Morgan de
-RDKit 2020. Le hachage de ces empreintes a changé dans RDKit 2022.03 : calculées avec un RDKit récent, elles n'ont
-plus de sens pour le réseau et les classes sont fausses. Ce script doit donc tourner dans un environnement À PART,
-avec RDKit 2020.03.6 (il refuse de tourner avec RDKit 2022.03 ou plus récent) :
+Why: the NP-Classifier V1 models (datas/npclassifier_models) were trained with the Morgan fingerprints of
+RDKit 2020. The hashing of these fingerprints changed in RDKit 2022.03: computed with a recent RDKit, they no longer
+make sense to the network and the classes are wrong. So this script must run in a SEPARATE environment,
+with RDKit 2020.03.6 (it refuses to run with RDKit 2022.03 or later):
 
   mamba create -y -p %USERPROFILE%\\rdkit_npc -c conda-forge python=3.7 rdkit=2020.03.6 numpy pyarrow h5py
 
-Pour chaque ligne de la base :
-  - SMILES lisible et InChIKey complète présente dans COCONUT avec des classes -> classes de COCONUT ;
-  - sinon, SMILES lisible -> modèle NP-Classifier (réécriture du code officiel, voir plus bas) ;
-  - sinon (pas de SMILES, ou SMILES illisible) -> valeurs actuelles gardées.
-Les colonnes ClassyFire et toutes les autres colonnes sont recopiées sans changement. Les valeurs multiples d'une
-cellule sont triées par ordre alphabétique et jointes par « | » ; rien -> « NOT FOUND ».
+For each row of the database:
+  - readable SMILES and full InChIKey present in COCONUT with classes -> COCONUT classes;
+  - otherwise, readable SMILES -> NP-Classifier model (rewrite of the official code, see below);
+  - otherwise (no SMILES, or unreadable SMILES) -> current values kept.
+The ClassyFire columns and all the other columns are copied unchanged. The multiple values of a
+cell are sorted alphabetically and joined with "|"; nothing -> "NOT FOUND".
 
-La sortie est écrite dans un NOUVEAU dossier, un fichier à la fois (nom temporaire puis renommage) : la base
-d'origine n'est pas modifiée. Sauvegarde au fur et à mesure : toutes les 20 000 molécules, les classes calculées
-sont ajoutées à un fichier de reprise (<fichier>.reprise). Après un arrêt (Ctrl+C, coupure, erreur), relancer la
-même commande saute les fichiers déjà écrits et reprend le fichier en cours là où il s'était arrêté.
-Un fichier sans aucun SMILES est recopié octet pour octet.
+The output is written into a NEW folder, one file at a time (temporary name then rename): the original
+database is not modified. Saved as it goes: every 20,000 molecules, the computed classes
+are appended to a checkpoint file (<file>.reprise). After a stop (Ctrl+C, power cut, error), running the
+same command again skips the files already written and resumes the current file where it stopped.
+A file without any SMILES is copied byte for byte.
 
-Usage (depuis la racine du projet, Windows) :
+Usage (from the project root, Windows):
   %USERPROFILE%\\rdkit_npc\\python.exe scripts\\build_dataset\\npclassifier_db.py --coconut C:\\...\\coconut_csv-11-2026.csv
-Options :
-  --input DOSSIER    base à lire (défaut : datas/internal_databases.parquet)
-  --output DOSSIER   base à écrire (défaut : scratch/npclassifier_db/internal_databases.parquet)
-  --only NOM [NOM…]  ne traiter que ces fichiers (ex. part_0003.parquet)
-  --procs N          processus pour le calcul des empreintes (défaut : nombre de cœurs)
-  --max N            ESSAI : ne traite que les N premières lignes de chaque fichier, n'écrit AUCUN parquet, et mesure
-                     l'accord du modèle avec COCONUT sur les lignes qui y sont (journal et échantillon écrits)
-Journal : <sortie>/_npclassifier_journal.txt ; échantillon des changements : <sortie>/_npclassifier_changements.tsv
+Options:
+  --input FOLDER     database to read (default: datas/internal_databases.parquet)
+  --output FOLDER    database to write (default: scratch/npclassifier_db/internal_databases.parquet)
+  --only NAME [NAME…] only process these files (e.g. part_0003.parquet)
+  --procs N          processes for the fingerprint computation (default: number of cores)
+  --max N            TRIAL: only processes the first N rows of each file, writes NO parquet, and measures
+                     the agreement of the model with COCONUT on the rows found there (log and sample written)
+Log: <output>/_npclassifier_journal.txt; sample of the changes: <output>/_npclassifier_changements.tsv
 """
 import argparse
 import csv
@@ -44,9 +44,9 @@ import shutil
 import sys
 import time
 
-# Windows : l'environnement conda est lancé sans être « activé » (python.exe appelé directement) ; ses DLL (numpy,
-# RDKit, pyarrow) sont dans <environnement>\Library\bin, qu'il faut ajouter à la recherche avant tout import.
-# Les processus du calcul des empreintes relisent ce fichier : le réglage vaut aussi pour eux.
+# Windows: the conda environment is started without being "activated" (python.exe called directly); its DLLs (numpy,
+# RDKit, pyarrow) are in <environment>\Library\bin, which must be added to the search path before any import.
+# The fingerprint computation processes re-read this file: the setting applies to them too.
 if sys.platform == 'win32':
     _dll_dirs = [os.path.join(sys.prefix, 'Library', 'bin'), os.path.join(sys.prefix, 'Library', 'mingw-w64', 'bin'),
                  os.path.join(sys.prefix, 'Library', 'usr', 'bin'), os.path.join(sys.prefix, 'Scripts'), sys.prefix]
@@ -62,20 +62,20 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 MODELS = os.path.join(ROOT, "datas", "npclassifier_models")
 COLUMNS = ("NPCLASS_PATHWAY", "NPCLASS_SUPERCLASS", "NPCLASS_CLASS")
 NOT_FOUND = "NOT FOUND"
-BLOCK = 20000        # lignes classées par le modèle entre deux affichages
-CHUNK = 500          # SMILES par tâche d'empreinte
-BATCH = 256          # molécules par passage dans les réseaux (comme la version validée)
-SAMPLE_PER_FILE = 300  # changements notés par fichier dans l'échantillon TSV
+BLOCK = 20000        # rows classified by the model between two displays
+CHUNK = 500          # SMILES per fingerprint task
+BATCH = 256          # molecules per pass through the networks (as in the validated version)
+SAMPLE_PER_FILE = 300  # changes recorded per file in the TSV sample
 
 
 # ----------------------------------------------------------------------------------------------------------------
-# NP-Classifier, réécrit d'après le code officiel (github.com/mwang87/NP-Classifier : Classifier/fingerprint_handler.py,
-# Classifier/prediction_voting.py, app.py). Validé contre COCONUT (2 000 molécules, RDKit 2020.03.6) : voie identique
-# 94 %, trois niveaux identiques 86 %. NE PAS MODIFIER le calcul sans refaire cette validation.
+# NP-Classifier, rewritten from the official code (github.com/mwang87/NP-Classifier: Classifier/fingerprint_handler.py,
+# Classifier/prediction_voting.py, app.py). Validated against COCONUT (2,000 molecules, RDKit 2020.03.6): same pathway
+# 94 %, all three levels the same 86 %. DO NOT CHANGE the computation without redoing this validation.
 # ----------------------------------------------------------------------------------------------------------------
 
 def fingerprint(smiles, radi=2):
-    """Copie de fingerprint_handler.calculate_fingerprint. None si le SMILES est illisible."""
+    """Copy of fingerprint_handler.calculate_fingerprint. None if the SMILES is unreadable."""
     from rdkit import Chem
     from rdkit.Chem import rdMolDescriptors
     binary = np.zeros((2048 * radi), int)
@@ -103,7 +103,7 @@ def fingerprint(smiles, radi=2):
 
 
 def vote_classification(n_path, n_class, n_super, pred_class, pred_super, path_from_class, path_from_superclass, index):
-    """Copie de prediction_voting.vote_classification (sans isglycoside). Renvoie (voies, superclasses, classes)."""
+    """Copy of prediction_voting.vote_classification (without isglycoside). Returns (pathways, superclasses, classes)."""
     index_class = list(index['Class'].keys())
     index_superclass = list(index['Superclass'].keys())
     index_pathway = list(index['Pathway'].keys())
@@ -150,14 +150,14 @@ def vote_classification(n_path, n_class, n_super, pred_class, pred_super, path_f
 
 
 def cell(values):
-    """Cellule FragHub : valeurs triées par ordre alphabétique (le vote officiel passe par des ensembles, dont
-    l'ordre change d'un lancement à l'autre), jointes par « | » ; rien -> « NOT FOUND »."""
+    """FragHub cell: values sorted alphabetically (the official vote goes through sets, whose
+    order changes from one run to another), joined with "|"; nothing -> "NOT FOUND"."""
     return "|".join(sorted(values)) if values else NOT_FOUND
 
 
 class NPClassifier:
-    """Les trois réseaux (Keras 2.4, 2020) relus avec h5py et exécutés en numpy : pas de dépendance à Keras ni à
-    TensorFlow. L'empreinte doit venir du hachage Morgan d'avant RDKit 2022.03."""
+    """The three networks (Keras 2.4, 2020) read back with h5py and run in numpy: no dependency on Keras or
+    TensorFlow. The fingerprint must come from the Morgan hashing from before RDKit 2022.03."""
     DENSE = [("dense", "batch_normalization"), ("dense_1", "batch_normalization_1"), ("dense_2", "batch_normalization_2")]
 
     def __init__(self):
@@ -183,13 +183,13 @@ class NPClassifier:
             gamma, beta, mean, var = w[b]; x = gamma * (x - mean) / np.sqrt(var + 1e-3) + beta
         k, bias = w["dense_3"]; x = np.maximum(0, x @ k + bias)
         k, bias = w["output"]
-        # exp déborde en float32 pour les sorties très négatives : 1 / (1 + inf) = 0, c'est le bon résultat ;
-        # on masque seulement l'avertissement de numpy.
+        # exp overflows in float32 for very negative outputs: 1 / (1 + inf) = 0, which is the right result;
+        # only the numpy warning is hidden.
         with np.errstate(over="ignore"):
             return 1 / (1 + np.exp(-(x @ k + bias)))
 
     def classify_batch(self, x):
-        """x : empreintes (n, 6144) en float32. Renvoie n triplets (voie, superclasse, classe) au format FragHub."""
+        """x: fingerprints (n, 6144) in float32. Returns n triplets (pathway, superclass, class) in FragHub format."""
         preds = {n: self.predict(n, x) for n in ("pathway", "superclass", "class")}
         out = []
         for row in range(x.shape[0]):
@@ -203,8 +203,8 @@ class NPClassifier:
 
 
 # ----------------------------------------------------------------------------------------------------------------
-# Empreintes en parallèle. Une empreinte a 6 144 cases presque toutes à zéro : les processus renvoient seulement
-# les cases non nulles (positions et valeurs), le processus principal reconstruit le même vecteur.
+# Fingerprints in parallel. A fingerprint has 6,144 cells, almost all zero: the processes only send back
+# the non-zero cells (positions and values), the main process rebuilds the same vector.
 # ----------------------------------------------------------------------------------------------------------------
 
 def _worker_init():
@@ -213,8 +213,8 @@ def _worker_init():
 
 
 def fingerprints_sparse(smiles_chunk):
-    """Pour chaque SMILES : (positions, valeurs) des cases non nulles de [formule (2048), rayons 1-2 (4096)],
-    ou None si le SMILES est illisible."""
+    """For each SMILES: (positions, values) of the non-zero cells of [formula (2048), radii 1-2 (4096)],
+    or None if the SMILES is unreadable."""
     out = []
     for s in smiles_chunk:
         try:
@@ -242,8 +242,8 @@ def dense_batch(sparse):
 # ----------------------------------------------------------------------------------------------------------------
 
 def split_names(value, known):
-    """Sépare une cellule COCONUT en noms de l'index. Certains noms contiennent « , » (« Carotenoids (C40, β-β) ») :
-    on recolle les morceaux jusqu'à retrouver un nom connu. None si la cellule ne se découpe pas en noms connus."""
+    """Splits a COCONUT cell into index names. Some names contain ", " ("Carotenoids (C40, β-β)"):
+    the pieces are joined back until a known name is found. None if the cell does not split into known names."""
     value = (value or "").strip()
     if not value:
         return []
@@ -269,8 +269,8 @@ def split_names(value, known):
 
 
 def read_coconut(path, index):
-    """InChIKey complète -> (voie, superclasse, classe) au format FragHub, pour les molécules de COCONUT qui ont au
-    moins une voie. Renvoie aussi le nombre de cellules dont le contenu n'est pas dans l'index (gardées telles quelles)."""
+    """Full InChIKey -> (pathway, superclass, class) in FragHub format, for the COCONUT molecules that have at
+    least one pathway. Also returns the number of cells whose content is not in the index (kept as they are)."""
     csv.field_size_limit(2 ** 31 - 1)
     known = [set(index[k].keys()) for k in ("Pathway", "Superclass", "Class")]
     cols = ("np_classifier_pathway", "np_classifier_superclass", "np_classifier_class")
@@ -293,7 +293,7 @@ def read_coconut(path, index):
 
 
 # ----------------------------------------------------------------------------------------------------------------
-# Base
+# Database
 # ----------------------------------------------------------------------------------------------------------------
 
 def check_rdkit():
@@ -302,16 +302,16 @@ def check_rdkit():
     try:
         version = (int(parts[0]), int(parts[1]))
     except (ValueError, IndexError):
-        sys.exit("Version de RDKit illisible : %s" % rdkit.__version__)
+        sys.exit("Unreadable RDKit version: %s" % rdkit.__version__)
     if version >= (2022, 3):
-        sys.exit("RDKit %s : le hachage des empreintes Morgan a changé dans RDKit 2022.03, les modèles NP-Classifier V1 "
-                 "donneraient des classes fausses.\nLancer ce script avec l'environnement dédié (RDKit 2020.03.6), voir "
-                 "l'en-tête du script." % rdkit.__version__)
+        sys.exit("RDKit %s: the Morgan fingerprint hashing changed in RDKit 2022.03, the NP-Classifier V1 models "
+                 "would give wrong classes.\nRun this script with the dedicated environment (RDKit 2020.03.6), see "
+                 "the script header." % rdkit.__version__)
     return rdkit.__version__
 
 
 def keep_awake(on):
-    """Empêche la mise en veille de Windows pendant le calcul (comme renormalize_db.py)."""
+    """Prevents Windows from sleeping during the computation (like renormalize_db.py)."""
     if sys.platform == 'win32':
         import ctypes
         ES_CONTINUOUS, ES_SYSTEM_REQUIRED = 0x80000000, 0x00000001
@@ -319,7 +319,7 @@ def keep_awake(on):
 
 
 def dictionary_column(values, field):
-    """Colonne dictionnaire du même type que la colonne d'origine (index élargi en uint32 s'il est trop petit)."""
+    """Dictionary column of the same type as the original column (index widened to uint32 if it is too small)."""
     import pyarrow as pa
     arr = np.array([v if v is not None else "" for v in values], dtype=object)
     mask = np.array([v is None for v in values], dtype=bool)
@@ -333,8 +333,8 @@ def dictionary_column(values, field):
 
 
 def read_checkpoint(path):
-    """Fichier de reprise : ligne du parquet -> (voie, superclasse, classe). Une dernière ligne coupée par un arrêt
-    brutal (pas de marque de fin) est ignorée."""
+    """Checkpoint file: parquet row -> (pathway, superclass, class). A last line cut off by an abrupt
+    stop (no end mark) is ignored."""
     done = {}
     if os.path.exists(path):
         with open(path, encoding="utf-8") as h:
@@ -346,7 +346,7 @@ def read_checkpoint(path):
 
 
 def process_file(name, src, dst, clf, coco, pool, limit, log, sample):
-    """Traite un fichier. Renvoie les compteurs ; n'écrit le parquet que si limit est None."""
+    """Processes one file. Returns the counters; only writes the parquet if limit is None."""
     import pyarrow as pa
     import pyarrow.parquet as pq
     t0 = time.time()
@@ -362,7 +362,7 @@ def process_file(name, src, dst, clf, coco, pool, limit, log, sample):
         if limit is None:
             shutil.copyfile(src, dst + ".tmp")
             os.replace(dst + ".tmp", dst)
-        log("%s : aucun SMILES, fichier recopié tel quel (%d lignes)" % (name, n))
+        log("%s: no SMILES, file copied as is (%d rows)" % (name, n))
         return stats
 
     new = [list(col) for col in old]
@@ -374,10 +374,10 @@ def process_file(name, src, dst, clf, coco, pool, limit, log, sample):
                 new[c][i] = ref[c]
             stats["coconut"] += 1
         else:
-            # En essai, le modèle est aussi lancé sur les molécules de COCONUT, pour mesurer l'accord
+            # In a trial, the model is also run on the COCONUT molecules, to measure the agreement
             to_model.append(i)
 
-    # Reprise : classes du modèle déjà calculées lors d'un lancement précédent (jamais en essai)
+    # Resume: model classes already computed in a previous run (never in a trial)
     checkpoint_path = dst + ".reprise"
     resumed = read_checkpoint(checkpoint_path) if limit is None else {}
     if resumed:
@@ -387,7 +387,7 @@ def process_file(name, src, dst, clf, coco, pool, limit, log, sample):
                     new[c][i] = resumed[i][c]
         stats["modele"] += sum(1 for i in to_model if i in resumed)
         to_model = [i for i in to_model if i not in resumed]
-        log("%s : reprise, %d molécules déjà classées, %d à faire" % (name, len(resumed), len(to_model)))
+        log("%s: resuming, %d molecules already classified, %d to do" % (name, len(resumed), len(to_model)))
     checkpoint = open(checkpoint_path, "a", encoding="utf-8") if limit is None else None
 
     done = 0
@@ -402,7 +402,7 @@ def process_file(name, src, dst, clf, coco, pool, limit, log, sample):
             for (i, _), res in zip(part, clf.classify_batch(dense_batch([fp for _, fp in part]))):
                 ref = coco.get(keys[i])
                 if ref is not None:
-                    # Essai seulement : accord du modèle avec COCONUT, puis classes COCONUT comme dans le vrai run
+                    # Trial only: agreement of the model with COCONUT, then COCONUT classes as in the real run
                     stats["accord_n"] += 1
                     stats["accord_voie"] += res[0] == ref[0]
                     stats["accord_3"] += res == ref
@@ -413,12 +413,12 @@ def process_file(name, src, dst, clf, coco, pool, limit, log, sample):
                 for c in range(3):
                     new[c][i] = res[c]
         if checkpoint is not None:
-            # Bloc terminé : ses classes sont ajoutées au fichier de reprise et écrites sur le disque
+            # Block finished: its classes are appended to the checkpoint file and written to disk
             checkpoint.write("".join("%d\t%s\t%s\t%s\t.\n" % (i, new[0][i], new[1][i], new[2][i]) for i, _ in readable))
             checkpoint.flush()
             os.fsync(checkpoint.fileno())
         done += len(rows)
-        print("\r  %s : %d/%d molécules classées par le modèle (%.0f s)   " % (name, done, len(to_model), time.time() - t0), end="", flush=True)
+        print("\r  %s: %d/%d molecules classified by the model (%.0f s)   " % (name, done, len(to_model), time.time() - t0), end="", flush=True)
     print()
     if checkpoint is not None:
         checkpoint.close()
@@ -437,35 +437,35 @@ def process_file(name, src, dst, clf, coco, pool, limit, log, sample):
         for c, column in enumerate(COLUMNS):
             pos = table.schema.get_field_index(column)
             table = table.set_column(pos, table.schema.field(pos).name, dictionary_column(new[c], table.schema.field(pos)))
-        # Même écriture que l'original : ZSTD, un seul groupe de lignes
+        # Same writing as the original: ZSTD, a single row group
         pq.write_table(table, dst + ".tmp", compression="zstd", row_group_size=max(table.num_rows, 1))
-        # Relecture de contrôle. Le fichier est ouvert et REFERMÉ ici : sous Windows, un fichier encore ouvert
-        # ne peut pas être renommé (pq.ParquetFile(chemin) le gardait ouvert).
+        # Control re-read. The file is opened and CLOSED again here: on Windows, a file that is still open
+        # cannot be renamed (pq.ParquetFile(path) kept it open).
         with open(dst + ".tmp", "rb") as handle:
             written = pq.ParquetFile(handle).metadata.num_rows
         if written != table.num_rows:
-            raise RuntimeError("%s : %d lignes écrites au lieu de %d" % (name, written, table.num_rows))
+            raise RuntimeError("%s: %d rows written instead of %d" % (name, written, table.num_rows))
         os.replace(dst + ".tmp", dst)
         os.remove(checkpoint_path)
-    log("%s : %d lignes ; COCONUT %d, modèle %d, gardées %d (dont %d SMILES illisibles) ; changements voie %d, superclasse %d, classe %d (%.0f s)"
+    log("%s: %d rows; COCONUT %d, model %d, kept %d (of which %d unreadable SMILES); changes pathway %d, superclass %d, class %d (%.0f s)"
         % (name, n, stats["coconut"], stats["modele"], stats["gardees"], stats["illisibles"],
            stats["changements"][0], stats["changements"][1], stats["changements"][2], time.time() - t0))
     return stats
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Recalcule les classes NPClassifier de la base interne.")
+    ap = argparse.ArgumentParser(description="Recomputes the NPClassifier classes of the internal database.")
     ap.add_argument("--input", default=os.path.join(ROOT, "datas", "internal_databases.parquet"))
     ap.add_argument("--output", default=os.path.join(ROOT, "scratch", "npclassifier_db", "internal_databases.parquet"))
     ap.add_argument("--coconut", required=True, help="coconut_csv-11-2026.csv")
     ap.add_argument("--only", nargs="*")
     ap.add_argument("--procs", type=int, default=os.cpu_count() or 1)
-    ap.add_argument("--max", type=int, default=None, help="essai : N premières lignes par fichier, aucun parquet écrit")
+    ap.add_argument("--max", type=int, default=None, help="trial: first N rows per file, no parquet written")
     a = ap.parse_args()
 
     version = check_rdkit()
     if os.path.abspath(a.input) == os.path.abspath(a.output):
-        sys.exit("La sortie doit être un nouveau dossier : la base d'origine n'est jamais modifiée.")
+        sys.exit("The output must be a new folder: the original database is never modified.")
     os.makedirs(a.output, exist_ok=True)
     journal = open(os.path.join(a.output, "_npclassifier_journal.txt"), "a", encoding="utf-8")
 
@@ -474,17 +474,17 @@ def main():
         journal.write(time.strftime("%Y-%m-%d %H:%M:%S ") + message + "\n")
         journal.flush()
 
-    log("RDKit %s ; entrée %s ; sortie %s%s" % (version, a.input, a.output, " ; ESSAI (--max %d), aucun parquet écrit" % a.max if a.max else ""))
+    log("RDKit %s; input %s; output %s%s" % (version, a.input, a.output, "; TRIAL (--max %d), no parquet written" % a.max if a.max else ""))
     clf = NPClassifier()
     t0 = time.time()
     coco, unknown = read_coconut(a.coconut, clf.index)
-    log("COCONUT : %d molécules avec des classes (%d cellules hors index gardées telles quelles), lu en %.0f s" % (len(coco), unknown, time.time() - t0))
+    log("COCONUT: %d molecules with classes (%d cells outside the index kept as they are), read in %.0f s" % (len(coco), unknown, time.time() - t0))
 
     names = sorted(f for f in os.listdir(a.input) if f.endswith(".parquet"))
     if a.only:
         missing = [f for f in a.only if f not in names]
         if missing:
-            sys.exit("Fichiers absents de %s : %s" % (a.input, ", ".join(missing)))
+            sys.exit("Files missing from %s: %s" % (a.input, ", ".join(missing)))
         names = [f for f in names if f in a.only]
 
     sample_path = os.path.join(a.output, "_npclassifier_changements.tsv")
@@ -502,7 +502,7 @@ def main():
         for name in names:
             dst = os.path.join(a.output, name)
             if a.max is None and os.path.exists(dst):
-                log("%s : déjà écrit, sauté" % name)
+                log("%s: already written, skipped" % name)
                 continue
             st = process_file(name, os.path.join(a.input, name), dst, clf, coco, pool, a.max, log, sample)
             sample_file.flush()
@@ -515,11 +515,11 @@ def main():
         pool.terminate()
         keep_awake(False)
         sample_file.close()
-    log("TOTAL : %d lignes ; COCONUT %d, modèle %d, gardées %d (dont %d SMILES illisibles) ; changements voie %d, superclasse %d, classe %d ; %.0f min"
+    log("TOTAL: %d rows; COCONUT %d, model %d, kept %d (of which %d unreadable SMILES); changes pathway %d, superclass %d, class %d; %.0f min"
         % (total["lignes"], total["coconut"], total["modele"], total["gardees"], total["illisibles"],
            total["changements"][0], total["changements"][1], total["changements"][2], (time.time() - t0) / 60))
     if total["accord_n"]:
-        log("ESSAI, accord du modèle avec COCONUT sur %d molécules : voie identique %.1f %%, trois niveaux identiques %.1f %%"
+        log("TRIAL, agreement of the model with COCONUT on %d molecules: same pathway %.1f %%, all three levels the same %.1f %%"
             % (total["accord_n"], 100.0 * total["accord_voie"] / total["accord_n"], 100.0 * total["accord_3"] / total["accord_n"]))
     journal.close()
 

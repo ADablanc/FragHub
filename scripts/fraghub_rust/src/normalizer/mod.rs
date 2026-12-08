@@ -2,12 +2,12 @@
 use std::collections::HashMap;
 use serde_json::Value;
 
-/// Contexte global contenant les dictionnaires de normalisation préchargés en RAM.
+/// Global context holding the normalization dictionaries preloaded in RAM.
 ///
-/// Pour un développeur Python : Au lieu de lire les dictionnaires JSON ou de les importer globalement
-/// (ce qui est déconseillé/impossible en Rust pour des raisons de "Thread Safety"), on crée une
-/// structure (`struct`) qui les contient tous. On la passe ensuite "par référence" (`&context`)
-/// aux différentes fonctions de normalisation. C'est l'équivalent d'une classe de configuration.
+/// For a Python developer: Instead of reading the JSON dictionaries or importing them globally
+/// (discouraged/impossible in Rust for "Thread Safety" reasons), we create a
+/// structure (`struct`) that holds them all. It is then passed "by reference" (`&context`)
+/// to the various normalization functions. It is the equivalent of a configuration class.
 pub struct NormalizerContext {
     pub adduct_pos: HashMap<String, String>,
     pub adduct_neg: HashMap<String, String>,
@@ -16,8 +16,8 @@ pub struct NormalizerContext {
     pub instrument_tree: Value,
 }
 
-// Déclaration de tous les sous-fichiers de ce module.
-// C'est ce qui indique au compilateur Rust d'inclure ces fichiers dans la compilation.
+// Declaration of all the sub-files of this module.
+// This is what tells the Rust compiler to include these files in the build.
 pub mod values_normalizer;
 pub mod normalize_empties;
 pub mod repair_mol_descriptors;
@@ -28,8 +28,8 @@ pub mod normalize_adduct;
 pub mod normalize_name;
 pub mod normalize_collision_energy;
 pub mod normalize_ionmode;
-pub mod normalize_predicted; // <-- NOUVEAU
-pub mod normalize_ms_level; // <-- NOUVEAU
-pub mod normalize_retentiontime; // <-- NOUVEAU
+pub mod normalize_predicted; // <-- NEW
+pub mod normalize_ms_level; // <-- NEW
+pub mod normalize_retentiontime; // <-- NEW
 pub mod missing_precursormz_re_calculation;
 pub mod check_for_bad_adduct;

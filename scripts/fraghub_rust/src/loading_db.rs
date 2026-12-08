@@ -6,16 +6,16 @@ use std::path::Path;
 use crate::global_state::STATE;
 use crate::compound_db::CompoundDb;
 
-/// Point d'entrée pour le chargement des bases de données depuis Python.
+/// Entry point for loading the databases from Python.
 ///
-/// Pour un développeur Python : Cette fonction est appelée au démarrage de l'app Electron/Python.
-/// Elle peuple le dictionnaire `STATE` global (le cache RAM).
+/// For a Python developer: this function is called at startup of the Electron/Python app.
+/// It fills the global `STATE` dictionary (the RAM cache).
 #[pyfunction]
 pub fn load_internal_databases(_py: Python, base_dir: &str) -> PyResult<()> {
     let base_path = Path::new(base_dir);
 
-    // 1 et 2. PubChem + ontologies (ClassyFire, NPClassifier) : un seul jeu de fichiers parquet,
-    // gardé en RAM en format compact et indexé par INCHIKEY (voir compound_db.rs).
+    // 1 and 2. PubChem + ontologies (ClassyFire, NPClassifier): a single set of parquet files,
+    // kept in RAM in a compact format and indexed by INCHIKEY (see compound_db.rs).
     let ontologies_parquet_path = base_path.join("datas").join("internal_databases.parquet");
     let compound_db = CompoundDb::load(&ontologies_parquet_path, "INCHIKEY");
 
@@ -48,8 +48,8 @@ pub fn load_internal_databases(_py: Python, base_dir: &str) -> PyResult<()> {
                     let ionmode = record.get(idx_ionmode).unwrap_or("");
                     let standard_known = crate::normalizer::normalize_adduct::standardize_adduct_key(&known);
                     if ionmode == "positive" {
-                        // On insère uniquement la version standardisée.
-                        // "or_insert" garantit que la PREMIÈRE ligne lue dans le CSV est conservée.
+                        // Only the standardized version is inserted.
+                        // "or_insert" guarantees that the FIRST line read from the CSV is kept.
                         adduct_dict_pos.entry(standard_known).or_insert(default.clone());
                         adduct_massdiff_dict_pos.entry(default.clone()).or_insert(massdiff);
                     } else if ionmode == "negative" {
@@ -94,7 +94,7 @@ pub fn load_internal_databases(_py: Python, base_dir: &str) -> PyResult<()> {
     };
 
     // Update global state
-    // Version et DOI de la base (référence datas/internal_database.json), pour le rapport HTML ; vides si absents
+    // Database version and DOI (reference datas/internal_database.json), for the HTML report; empty if missing
     let reference: serde_json::Value = fs::read_to_string(base_path.join("datas").join("internal_database.json"))
         .ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(serde_json::Value::Null);
     let text_of = |key: &str| reference.get(key).and_then(|v| v.as_str()).unwrap_or("").to_string();

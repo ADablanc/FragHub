@@ -1,25 +1,25 @@
 // src/output_guard.rs
-//! Protection du dossier de sortie pendant un run : si le run s'arrête avant la fin (bouton stop, Ctrl+C, erreur),
-//! le dossier de sortie est remis exactement comme avant le run. Les fichiers déjà présents ne sont jamais abîmés.
+//! Protection of the output folder during a run: if the run stops before the end (stop button, Ctrl+C, error),
+//! the output folder is restored exactly as it was before the run. Files already present are never damaged.
 //!
-//! Avant d'écrire dans un fichier, chaque writer appelle `prepare(chemin, ajout)`. La première fois qu'un fichier est
-//! vu dans le run, son état est noté :
-//! - fichier nouveau : supprimé au retour arrière ;
-//! - ajout à la suite (mode mise à jour) : sa taille et ses derniers octets sont notés ; au retour arrière il est
-//!   recoupé à sa taille et ses derniers octets remis (le writer JSON réécrit la fin du fichier pour ajouter) ;
-//! - remplacement : l'ancien fichier est mis de côté (renommé, sans copie), puis remis au retour arrière.
-//! La remise à zéro des mises à jour (`reset_updates`) met de même de côté le contenu du dossier au lieu de le
-//! supprimer. En fin de run réussi, `commit` supprime ce qui a été mis de côté.
+//! Before writing to a file, each writer calls `prepare(path, append)`. The first time a file is
+//! seen in the run, its state is recorded:
+//! - new file: deleted on rollback;
+//! - appended (update mode): its size and last bytes are recorded; on rollback it is
+//!   truncated to its size and its last bytes restored (the JSON writer rewrites the end of the file to append);
+//! - replaced: the old file is set aside (renamed, no copy), then restored on rollback.
+//! Resetting the updates (`reset_updates`) likewise sets the folder content aside instead of
+//! deleting it. At the end of a successful run, `commit` deletes what was set aside.
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-/// Suffixe d'un fichier remplacé, mis de côté pendant le run
+/// Suffix of a replaced file, set aside during the run
 const BACKUP_SUFFIX: &str = ".fraghub_backup";
-/// Dossier où la remise à zéro des mises à jour met de côté l'ancien contenu du dossier de sortie
+/// Folder where resetting the updates sets aside the former content of the output folder
 pub const PREVIOUS_DIR: &str = ".fraghub_previous_run";
-/// Nombre de derniers octets gardés pour un fichier complété
+/// Number of last bytes kept for an appended file
 const TAIL_LEN: u64 = 4096;
 
 enum Change {
@@ -30,16 +30,16 @@ enum Change {
 
 struct Journal {
     entries: Vec<(PathBuf, Change)>,
-    /// Contenu mis de côté par la remise à zéro : (dossier de sortie, dossier de mise de côté, noms déplacés)
+    /// Content set aside by the reset: (output folder, set-aside folder, moved names)
     previous: Option<(PathBuf, PathBuf, Vec<std::ffi::OsString>)>,
-    /// Tests seulement : fil qui a ouvert le journal. Les tests tournent en parallèle, chacun dans son fil ;
-    /// sans cela, un test qui écrit des fichiers (writers) les inscrivait dans le journal ouvert au même moment
-    /// par le test de ce module, qui les effaçait en rejouant le retour arrière. En dehors des tests, rien ne change.
+    /// Tests only: thread that opened the journal. Tests run in parallel, each in its own thread;
+    /// without this, a test that writes files (writers) recorded them in the journal opened at the same time
+    /// by this module's test, which erased them when replaying the rollback. Outside tests, nothing changes.
     #[cfg(test)]
     owner: std::thread::ThreadId,
 }
 
-/// Journal ouvert et utilisable depuis ce fil (en dehors des tests : toujours, s'il est ouvert)
+/// Journal open and usable from this thread (outside tests: always, if it is open)
 fn usable(journal: Option<&mut Journal>) -> Option<&mut Journal> {
     #[cfg(test)]
     let journal = journal.filter(|j| j.owner == std::thread::current().id());
@@ -48,7 +48,7 @@ fn usable(journal: Option<&mut Journal>) -> Option<&mut Journal> {
 
 static JOURNAL: Mutex<Option<Journal>> = Mutex::new(None);
 
-/// Début d'un run : journal vide.
+/// Start of a run: empty journal.
 pub fn begin() {
     *JOURNAL.lock().unwrap() = Some(Journal {
         entries: Vec::new(),
@@ -58,13 +58,13 @@ pub fn begin() {
     });
 }
 
-/// À appeler avant d'ouvrir `path` en écriture (`append` : ajout à la suite, sinon remplacement).
-/// Sans journal ouvert (tests, outils), ne fait rien.
+/// To call before opening `path` for writing (`append`: append at the end, otherwise replace).
+/// Without an open journal (tests, tools), does nothing.
 pub fn prepare(path: &Path, append: bool) -> std::io::Result<()> {
     let mut guard = JOURNAL.lock().unwrap();
     let Some(journal) = usable(guard.as_mut()) else { return Ok(()) };
     if journal.entries.iter().any(|(p, _)| p == path) {
-        return Ok(()); // déjà noté dans ce run : son état d'avant le run est connu
+        return Ok(()); // already recorded in this run: its pre-run state is known
     }
     let change = if !path.exists() {
         Change::Created
@@ -81,7 +81,7 @@ pub fn prepare(path: &Path, append: bool) -> std::io::Result<()> {
         name.push(BACKUP_SUFFIX);
         let backup = PathBuf::from(name);
         if backup.exists() {
-            fs::remove_file(&backup)?; // reste d'un run interrompu de force
+            fs::remove_file(&backup)?; // leftover of a forcibly interrupted run
         }
         fs::rename(path, &backup)?;
         Change::Replaced { backup }
@@ -90,20 +90,20 @@ pub fn prepare(path: &Path, append: bool) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Même chose, appelée depuis Python (écriture du mzSpecLib, scripts/mzspeclib_converter.py).
+/// Same thing, called from Python (mzSpecLib writing, scripts/mzspeclib_converter.py).
 #[pyo3::pyfunction]
 pub fn guard_output_file(path: String, append: bool) -> pyo3::PyResult<()> {
     prepare(Path::new(&path), append)?;
     Ok(())
 }
 
-/// Remise à zéro des mises à jour : le contenu du dossier de sortie est mis de côté (déplacé dans
-/// `PREVIOUS_DIR`), au lieu d'être supprimé tout de suite. Supprimé en fin de run réussi, remis sinon.
+/// Reset of the updates: the content of the output folder is set aside (moved into
+/// `PREVIOUS_DIR`) instead of being deleted right away. Deleted at the end of a successful run, restored otherwise.
 pub fn set_aside_output_directory(out: &Path) -> std::io::Result<()> {
     let mut guard = JOURNAL.lock().unwrap();
     let previous = out.join(PREVIOUS_DIR);
     if previous.exists() {
-        fs::remove_dir_all(&previous)?; // reste d'un run interrompu de force
+        fs::remove_dir_all(&previous)?; // leftover of a forcibly interrupted run
     }
     let mut moved = Vec::new();
     if out.is_dir() {
@@ -118,7 +118,7 @@ pub fn set_aside_output_directory(out: &Path) -> std::io::Result<()> {
     }
     match usable(guard.as_mut()) {
         Some(journal) => journal.previous = Some((out.to_path_buf(), previous, moved)),
-        // Sans journal (appel direct depuis Python) : comportement d'avant, suppression
+        // Without a journal (direct call from Python): former behaviour, deletion
         None => {
             if previous.exists() { fs::remove_dir_all(&previous)?; }
         }
@@ -126,7 +126,7 @@ pub fn set_aside_output_directory(out: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Fin de run réussie : ce qui a été mis de côté est supprimé.
+/// Successful end of run: what was set aside is deleted.
 pub fn commit() {
     let Some(journal) = JOURNAL.lock().unwrap().take() else { return };
     for (_, change) in journal.entries {
@@ -139,8 +139,8 @@ pub fn commit() {
     }
 }
 
-/// Run arrêté ou en erreur : le dossier de sortie est remis comme avant le run.
-/// Renvoie les fichiers qui n'ont pas pu être remis (normalement aucun).
+/// Run stopped or failed: the output folder is restored as it was before the run.
+/// Returns the files that could not be restored (normally none).
 pub fn rollback() -> Vec<String> {
     let Some(journal) = JOURNAL.lock().unwrap().take() else { return Vec::new() };
     let mut failed = Vec::new();
@@ -158,7 +158,7 @@ pub fn rollback() -> Vec<String> {
         }
     }
     if let Some((out, previous, moved)) = journal.previous {
-        // Tout ce que le run a créé est retiré, puis l'ancien contenu remis
+        // Everything the run created is removed, then the old content restored
         if let Ok(entries) = fs::read_dir(&out) {
             for e in entries.filter_map(|e| e.ok()) {
                 if e.file_name() == PREVIOUS_DIR { continue; }
@@ -188,10 +188,10 @@ fn restore_tail(path: &Path, len: u64, tail: &[u8]) -> std::io::Result<()> {
 mod tests {
     use super::*;
 
-    // Le journal est global ; en test, il n'est utilisé que depuis le fil qui l'a ouvert (voir `usable`) :
-    // les autres tests qui écrivent des fichiers en même temps ne sont pas touchés.
+    // The journal is global; in tests it is only used from the thread that opened it (see `usable`):
+    // the other tests that write files at the same time are not affected.
     #[test]
-    fn retour_arriere_et_validation() {
+    fn rollback_and_commit() {
         let d = std::env::temp_dir().join(format!("fraghub_guard_{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
@@ -199,10 +199,10 @@ mod tests {
         fs::write(&a, b"[\n  {\"x\": 1}\n]").unwrap();
         fs::write(&b, b"ancien").unwrap();
 
-        // Run arrêté : tout est remis
+        // Run stopped: everything is restored
         begin();
         prepare(&a, true).unwrap();
-        // le writer JSON réécrit la fin puis ajoute
+        // the JSON writer rewrites the end then appends
         let mut f = OpenOptions::new().write(true).open(&a).unwrap();
         f.seek(SeekFrom::End(-2)).unwrap();
         f.write_all(b",\n  {\"x\": 2}\n]").unwrap();
@@ -210,14 +210,14 @@ mod tests {
         fs::write(&b, b"nouveau contenu").unwrap();
         prepare(&c, false).unwrap();
         fs::write(&c, b"cree").unwrap();
-        prepare(&a, true).unwrap(); // deuxième fois : sans effet
+        prepare(&a, true).unwrap(); // second time: no effect
         assert!(rollback().is_empty());
         assert_eq!(fs::read(&a).unwrap(), b"[\n  {\"x\": 1}\n]");
         assert_eq!(fs::read(&b).unwrap(), b"ancien");
         assert!(!c.exists());
-        assert_eq!(fs::read_dir(&d).unwrap().count(), 2, "aucun fichier de côté ne doit rester");
+        assert_eq!(fs::read_dir(&d).unwrap().count(), 2, "no set-aside file must remain");
 
-        // Run réussi : les nouvelles versions restent, rien n'est laissé de côté
+        // Successful run: the new versions stay, nothing is left aside
         begin();
         prepare(&b, false).unwrap();
         fs::write(&b, b"nouveau").unwrap();
@@ -225,7 +225,7 @@ mod tests {
         assert_eq!(fs::read(&b).unwrap(), b"nouveau");
         assert_eq!(fs::read_dir(&d).unwrap().count(), 2);
 
-        // Remise à zéro des mises à jour puis arrêt : ancien contenu remis, contenu du run retiré
+        // Reset of the updates then stop: old content restored, run content removed
         let out = d.join("sortie");
         fs::create_dir_all(out.join("CSV/POS")).unwrap();
         fs::write(out.join("CSV/POS/POS_LC.csv"), b"ancien run").unwrap();
@@ -240,7 +240,7 @@ mod tests {
         assert_eq!(fs::read(out.join("CSV/POS/POS_LC.csv")).unwrap(), b"ancien run");
         assert!(out.join("updates.json").exists() && !out.join("JSON").exists() && !out.join(PREVIOUS_DIR).exists());
 
-        // Remise à zéro puis run réussi : ancien contenu supprimé
+        // Reset then successful run: old content deleted
         begin();
         set_aside_output_directory(&out).unwrap();
         fs::write(out.join("updates.json"), b"{\"a\": 1}").unwrap();

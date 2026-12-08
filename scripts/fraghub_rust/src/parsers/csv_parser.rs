@@ -5,21 +5,21 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 
-// Import du générateur de hash
+// Import of the hash generator
 use crate::loaders::generate_file_hash;
 
-// 1. Détection du séparateur (comme dans votre Python)
-/// Détecte si le fichier CSV utilise des tabulations (\t) ou des points-virgules (;).
+// 1. Separator detection (as in your Python)
+/// Detects whether the CSV file uses tabs (\t) or semicolons (;).
 ///
-/// Pour un développeur Python : L'utilisation de `File::open` renvoie un `Result`. 
-/// `if let Ok(file)` permet d'ouvrir le fichier seulement si tout s'est bien passé,
-/// sinon on passe à la suite sans faire planter le programme avec une exception.
+/// For a Python developer: `File::open` returns a `Result`. 
+/// `if let Ok(file)` opens the file only if everything went well,
+/// otherwise it moves on without crashing the program with an exception.
 ///
 /// # Arguments
-/// * `file_path` (&str) : Le chemin vers le fichier CSV.
+/// * `file_path` (&str) : Path to the CSV file.
 ///
 /// # Returns
-/// * `u8` : L'octet correspondant au séparateur (`b'\t'` ou `b';'`).
+/// * `u8` : The byte matching the separator (`b'\t'` or `b';'`).
 fn detect_separator(file_path: &str) -> u8 {
     if let Ok(file) = File::open(file_path) {
         let mut reader = BufReader::new(file);
@@ -28,57 +28,57 @@ fn detect_separator(file_path: &str) -> u8 {
             let tab_count = first_line.matches('\t').count();
             let semi_count = first_line.matches(';').count();
             if tab_count > semi_count {
-                return b'\t'; // `b'\t'` est un octet (byte), pas un caractère (char).
+                return b'\t'; // `b'\t'` is a byte, not a character (char).
             }
         }
     }
     b';'
 }
 
-// 2. Parsing exact des pics selon VOTRE logique regex
-/// Parse la colonne des pics (sous forme de chaîne JSON) en un Vecteur de tuples (m/z, intensité).
+// 2. Exact peak parsing following YOUR regex logic
+/// Parses the peaks column (as a JSON string) into a Vec of (m/z, intensity) tuples.
 /// 
-/// Pour un développeur Python : La boucle parcourt les résultats d'une regex.
-/// Le `if let (Ok(mz), Ok(intensity))` vérifie simultanément que la masse et l'intensité 
-/// peuvent bien être converties de `str` à `float` (`f64`). Si une valeur échoue (ex: texte malformé),
-/// le point de donnée est ignoré silencieusement.
+/// For a Python developer: the loop goes through the results of a regex.
+/// `if let (Ok(mz), Ok(intensity))` checks at the same time that the mass and the intensity 
+/// can be converted from `str` to `float` (`f64`). If a value fails (e.g. malformed text),
+/// the data point is silently skipped.
 ///
 /// # Arguments
-/// * `peak_list_string` (&str) : La chaîne de caractères brute de la liste des pics.
+/// * `peak_list_string` (&str) : The raw string of the peak list.
 ///
 /// # Returns
-/// * `Vec<(f64, f64)>` : La liste des tuples `(m/z, intensité)`.
+/// * `Vec<(f64, f64)>` : The list of `(m/z, intensity)` tuples.
 fn parse_peak_list_native(peak_list_string: &str) -> Vec<(f64, f64)> {
     let mut peaks = Vec::new();
     for cap in crate::globals_vars::PEAK_LIST_JSON_PATTERN.captures_iter(peak_list_string) {
         let mz_str = cap[1].replace(",", ".");
         let int_str = cap[2].replace(",", ".");
         if let (Ok(mz), Ok(intensity)) = (mz_str.parse::<f64>(), int_str.parse::<f64>()) {
-            peaks.push((mz, intensity)); // Utilisation de tuples pour optimiser la RAM
+            peaks.push((mz, intensity)); // Tuples are used to save RAM
         }
     }
     peaks
 }
 
-// 3. La fonction principale qui remplace Pandas et csv_to_dict_processing
-/// La fonction principale qui remplace l'utilisation de Pandas et `csv_to_dict_processing` de Python.
+// 3. The main function that replaces Pandas and csv_to_dict_processing
+/// The main function that replaces the use of Pandas and Python's `csv_to_dict_processing`.
 ///
-/// Pour un développeur Python : Cette fonction est appelée directement depuis Python (grâce à `PyResult`).
-/// `py: Python` est un jeton ("token") prouvant que Rust possède le GIL Python. 
-/// Il permet d'appeler de façon sécurisée les callbacks Python (pour la barre de progression).
+/// For a Python developer: this function is called directly from Python (thanks to `PyResult`).
+/// `py: Python` is a token proving that Rust holds the Python GIL. 
+/// It allows Python callbacks (for the progress bar) to be called safely.
 ///
 /// # Arguments
-/// * `py` (Python) : Le token PyO3.
-/// * `csv_files` (Vec<String>) : Liste des chemins vers les fichiers CSV.
-/// * `keys_dict` (HashMap<String, String>) : Dictionnaire de mapping des clés.
-/// * `keys_list` (Vec<String>) : Liste des clés officielles à conserver.
-/// * `progress_callback` (Option<PyObject>) : Callback pour la progression.
-/// * `total_items_callback` (Option<PyObject>) : Callback pour le total.
-/// * `prefix_callback` (Option<PyObject>) : Callback pour le préfixe.
-/// * `item_type_callback` (Option<PyObject>) : Callback pour le type d'élément.
+/// * `py` (Python) : The PyO3 token.
+/// * `csv_files` (Vec<String>) : List of paths to the CSV files.
+/// * `keys_dict` (HashMap<String, String>) : Key mapping dictionary.
+/// * `keys_list` (Vec<String>) : List of official keys to keep.
+/// * `progress_callback` (Option<PyObject>) : Progress callback.
+/// * `total_items_callback` (Option<PyObject>) : Total callback.
+/// * `prefix_callback` (Option<PyObject>) : Prefix callback.
+/// * `item_type_callback` (Option<PyObject>) : Item type callback.
 ///
 /// # Returns
-/// * `PyResult<Vec<Spectrum>>` : La liste consolidée de tous les spectres parsés.
+/// * `PyResult<Vec<Spectrum>>` : The consolidated list of all parsed spectra.
 pub fn load_and_parse_csv(
     py: Python,
     csv_files: Vec<String>,
@@ -104,8 +104,8 @@ pub fn load_and_parse_csv(
 
         let separator = detect_separator(&file_path);
 
-        // Progression en octets lus, comme les autres lecteurs (affichée en MB / GB et MB/s / GB/s). Avant, une
-        // première lecture complète du fichier comptait ses lignes, seulement pour le total de la barre.
+        // Progress in bytes read, like the other readers (shown in MB / GB and MB/s / GB/s). Previously, a
+        // first full read of the file counted its lines, only for the bar's total.
         let total_size = std::cmp::max(1, std::fs::metadata(&file_path).map(|m| m.len()).unwrap_or(0));
         if let Some(cb) = &total_items_callback { let _ = cb.call1(py, (total_size, 0)); }
         if let Some(cb) = &prefix_callback { let _ = cb.call1(py, (format!("Parsing {}", filename),)); }
@@ -128,16 +128,16 @@ pub fn load_and_parse_csv(
 
             let mut last_update = std::time::Instant::now();
 
-            // Lecture ligne par ligne avec read_record (ce que fait records()), pour pouvoir demander la
-            // position du lecteur pendant la boucle (barre de progression)
+            // Line-by-line reading with read_record (what records() does), so that the reader's
+            // position can be queried during the loop (progress bar)
             let mut record = csv::StringRecord::new();
             loop {
-                crate::stop::check_str()?; // arrêt demandé (stop.rs)
+                crate::stop::check_str()?; // stop requested (stop.rs)
                 if !rdr.read_record(&mut record).map_err(|e| e.to_string())? { break; }
                 let mut spec = Spectrum::default();
 
                 spec.metadata.insert("FILENAME".to_string(), filename.clone());
-                // Nom du fichier d'entrée, gardé en interne (voir globals_vars::INPUT_FILENAME_KEY)
+                // Input file name, kept internally (see globals_vars::INPUT_FILENAME_KEY)
                 spec.metadata.insert(crate::globals_vars::INPUT_FILENAME_KEY.to_string(), filename.clone());
                 let mut original_filename: Option<String> = None;
                 spec.metadata.insert("FILEHASH".to_string(), file_hash.clone());
@@ -153,8 +153,8 @@ pub fn load_and_parse_csv(
                     }
 
                     if let Some(mapped_key) = keys_dict.get(header) {
-                        // FILEHASH : celui du fichier CSV. FILENAME : une colonne remplie donne le nom du fichier
-                        // de la base d'origine (la première), sinon c'est le nom du fichier CSV
+                        // FILEHASH: the CSV file's own. FILENAME: a filled column gives the file name
+                        // of the original database (the first one), otherwise it is the CSV file name
                         if mapped_key == "FILEHASH" { continue; }
                         if mapped_key == "FILENAME" {
                             let v = field.trim();
@@ -164,7 +164,7 @@ pub fn load_and_parse_csv(
                             continue;
                         }
                         if keys_list.contains(mapped_key) {
-                            // Unité portée par le nom de colonne (ex. RTINSECONDS -> "70.99 s"), comme pour MSP/MGF/JSON
+                            // Unit carried by the column name (e.g. RTINSECONDS -> "70.99 s"), as for MSP/MGF/JSON
                             spec.metadata.insert(mapped_key.clone(),
                                 crate::parsers::raw_metadata::keep_unit_from_key(header, field.to_string()));
                         }
@@ -182,7 +182,7 @@ pub fn load_and_parse_csv(
 
                 inner_result_list.push(spec);
 
-                // Progression toutes les 500 ms : position (en octets) du lecteur dans le fichier
+                // Progress every 500 ms: position (in bytes) of the reader in the file
                 if last_update.elapsed() > std::time::Duration::from_millis(500) {
                     if let Some(cb) = &progress_callback {
                         let position = rdr.position().byte();
@@ -211,7 +211,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn separateur_detecte_sur_la_premiere_ligne() {
+    fn separator_detected_on_first_line() {
         let d = std::env::temp_dir().join(format!("fraghub_csv_sep_{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         let (tab, semi) = (d.join("tab.csv"), d.join("semi.csv"));
@@ -219,15 +219,15 @@ mod tests {
         std::fs::write(&semi, "NAME;SMILES;PEAKS_LIST\nA;C\tC;[]\n").unwrap();
         assert_eq!(detect_separator(tab.to_str().unwrap()), b'\t');
         assert_eq!(detect_separator(semi.to_str().unwrap()), b';');
-        assert_eq!(detect_separator(d.join("absent.csv").to_str().unwrap()), b';');   // fichier illisible : « ; »
+        assert_eq!(detect_separator(d.join("absent.csv").to_str().unwrap()), b';');   // unreadable file: ";"
         let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
-    fn liste_de_pics_lue() {
+    fn peak_list_read() {
         assert_eq!(parse_peak_list_native("[[100.5, 1.0], [200, 50]]"), vec![(100.5, 1.0), (200.0, 50.0)]);
         assert_eq!(parse_peak_list_native("100.5 1\n200:3.5e2"), vec![(100.5, 1.0), (200.0, 350.0)]);
-        // virgule décimale (CSV européen) sur l'intensité
+        // decimal comma (European CSV) on the intensity
         assert_eq!(parse_peak_list_native("100.5 1,5"), vec![(100.5, 1.5)]);
         assert!(parse_peak_list_native("").is_empty());
     }

@@ -2,10 +2,10 @@
 name = "build_dataset"
 version = "2.0.0"
 edition = "2021"
-description = "Fabrique un petit jeu de données de test (échantillon de spectres) à partir d'un dossier d'entrée FragHub"
+description = "Builds a small test dataset (sample of spectra) from a FragHub input folder"
 publish = false
 
-# Aucune dépendance : compile en quelques secondes.
+# No dependencies: compiles in a few seconds.
 [dependencies]
 
 [profile.release]

@@ -1,20 +1,20 @@
 # -*- coding: utf-8 -*-
 """
-Écrit THIRD_PARTY_LICENSES.txt : les logiciels d'autres auteurs livrés avec FragHub, leur licence et le texte de cette
-licence (avec les mentions de copyright). Les licences MIT, BSD, Apache... demandent que ces textes accompagnent
-toute distribution en binaire : le fichier est copié dans les installateurs (GUI/package.json, extraResources).
+Writes THIRD_PARTY_LICENSES.txt: the software by other authors shipped with FragHub, its license and the text of that
+license (with the copyright notices). The MIT, BSD, Apache... licenses require these texts to accompany
+any binary distribution: the file is copied into the installers (GUI/package.json, extraResources).
 
-Ce qui est livré, et donc listé :
-- les crates Rust compilées dans le moteur (cargo metadata, dépendances normales du moteur, toutes plateformes) ;
-- les paquets Python embarqués par PyInstaller (dépendances d'exécution de FragHub dans uv.lock) et Python lui-même ;
-- les bibliothèques de RDKit C++ (environnement conda RDKIT_PREFIX, sinon ~/rdkit_cpp : paquets qui fournissent
-  des bibliothèques partagées) ;
-- les paquets JavaScript compilés dans l'interface (liste NPM_BUNDLED, ci-dessous) et Electron.
+What is shipped, and therefore listed:
+- the Rust crates compiled into the engine (cargo metadata, normal dependencies of the engine, all platforms);
+- the Python packages bundled by PyInstaller (FragHub runtime dependencies in uv.lock) and Python itself;
+- the RDKit C++ libraries (conda environment RDKIT_PREFIX, otherwise ~/rdkit_cpp: packages that provide
+  shared libraries);
+- the JavaScript packages compiled into the interface (NPM_BUNDLED list, below) and Electron.
 
-Usage (à la racine du dépôt, avec le .venv de FragHub) :
+Usage (at the repository root, with the FragHub .venv):
     python scripts/third_party_licenses.py [--output THIRD_PARTY_LICENSES.txt]
-Une partie introuvable (cargo absent, node_modules manquant...) est signalée dans le fichier et à l'écran, le reste
-est quand même écrit. Bibliothèque standard de Python uniquement (Python 3.11 ou plus, pour tomllib).
+A part that cannot be found (cargo missing, node_modules missing...) is reported in the file and on screen, the rest
+is written anyway. Python standard library only (Python 3.11 or later, for tomllib).
 """
 import argparse
 import collections
@@ -33,15 +33,15 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUST_DIR = os.path.join(ROOT, "scripts", "fraghub_rust")
 GUI_DIR = os.path.join(ROOT, "GUI")
 
-# Paquets npm dont le code est compilé dans les pages de l'interface (GUI/.output/public). Liste relevée le
-# 2026-11-13 dans les sourcemaps d'un `nuxt generate` (sourcemap: { client: true }) : à refaire si les dépendances de
-# l'interface changent. Les outils de construction (Vite, Nuxt CLI...) ne sont pas livrés.
+# npm packages whose code is compiled into the interface pages (GUI/.output/public). List taken on
+# 2026-11-13 from the sourcemaps of a `nuxt generate` (sourcemap: { client: true }): to be redone if the interface
+# dependencies change. The build tools (Vite, Nuxt CLI...) are not shipped.
 NPM_BUNDLED = ["@socket.io/component-emitter", "@unhead/vue", "@vue/reactivity", "@vue/runtime-core", "@vue/runtime-dom",
                "@vue/shared", "darkreader", "defu", "destr", "devalue", "engine.io-client", "engine.io-parser", "h3",
                "hookable", "nuxt", "ofetch", "socket.io-client", "socket.io-parser", "ufo", "unctx", "vue", "vuetify",
                "vuetify-nuxt-module", "electron"]
 
-# Textes types, pour un paquet qui ne fournit pas son propre fichier de licence (le copyright est celui de ses auteurs)
+# Standard texts, for a package that does not provide its own license file (the copyright is that of its authors)
 MIT_TEXT = """MIT License
 
 Copyright (c) {authors}
@@ -86,11 +86,11 @@ SKIP_PYTHON = {"fraghub", "fraghub-rust"}
 
 def warn(problems, message):
     problems.append(message)
-    print("  attention : " + message)
+    print("  warning: " + message)
 
 
 def license_files(folder, max_depth=1):
-    """Fichiers de licence d'un dossier (et de ses sous-dossiers licenses/, LICENSES/ s'il y en a)."""
+    """License files of a folder (and of its licenses/, LICENSES/ subfolders if there are any)."""
     out = []
     if not os.path.isdir(folder):
         return out
@@ -115,7 +115,7 @@ def rust_components(problems):
         out = subprocess.run(["cargo", "metadata", "--format-version", "1", "--locked"], cwd=RUST_DIR,
                              capture_output=True, text=True, encoding="utf-8", check=True).stdout
     except (OSError, subprocess.CalledProcessError) as e:
-        warn(problems, "crates Rust non listées (cargo metadata a échoué : %s)" % e)
+        warn(problems, "Rust crates not listed (cargo metadata failed: %s)" % e)
         return []
     meta = json.loads(out)
     packages = {p["id"]: p for p in meta["packages"]}
@@ -128,7 +128,7 @@ def rust_components(problems):
             continue
         seen.add(node)
         for dep in nodes[node]["deps"]:
-            # dépendances normales et de construction (build.rs) : pas celles des tests
+            # normal and build (build.rs) dependencies: not the test ones
             if any(k["kind"] in (None, "build") for k in dep["dep_kinds"]):
                 stack.append(dep["pkg"])
     seen.discard(root)
@@ -155,7 +155,7 @@ def python_components(problems):
         with open(os.path.join(ROOT, "uv.lock"), "rb") as f:
             lock = tomllib.load(f)
     except OSError as e:
-        warn(problems, "paquets Python non listés (uv.lock illisible : %s)" % e)
+        warn(problems, "Python packages not listed (uv.lock unreadable: %s)" % e)
         return []
     packages = {p["name"]: p for p in lock["package"]}
     run, stack = set(), [d["name"] for d in packages["fraghub"].get("dependencies", [])]
@@ -170,7 +170,7 @@ def python_components(problems):
         try:
             dist = importlib.metadata.distribution(name)
         except importlib.metadata.PackageNotFoundError:
-            warn(problems, "paquet Python %s absent de l'environnement : texte de licence non repris" % name)
+            warn(problems, "Python package %s missing from the environment: license text not included" % name)
             comps.append({"group": "Python package", "name": name, "version": packages[name].get("version", "?"),
                           "license": "?", "url": "https://pypi.org/project/" + name, "authors": "", "files": []})
             continue
@@ -188,12 +188,12 @@ def python_components(problems):
         comps.append({"group": "Python package", "name": md["Name"], "version": md["Version"], "license": lic,
                       "url": md.get("Home-page") or (urls[0] if urls else "https://pypi.org/project/" + name),
                       "authors": md.get("Author") or md.get("Author-email") or "", "files": sorted(set(files))})
-    # Python lui-même (python312.dll / libpython, et sa bibliothèque standard)
+    # Python itself (python312.dll / libpython, and its standard library)
     candidates = [os.path.join(sys.base_prefix, "LICENSE.txt"), os.path.join(sys.base_prefix, "LICENSE"),
                   os.path.join(sys.base_prefix, "lib", "python%d.%d" % sys.version_info[:2], "LICENSE.txt")]
     found = [p for p in candidates if os.path.isfile(p)][:1]
     if not found:
-        warn(problems, "licence de Python introuvable dans %s" % sys.base_prefix)
+        warn(problems, "Python license not found in %s" % sys.base_prefix)
     comps.append({"group": "Python", "name": "CPython", "version": "%d.%d.%d" % sys.version_info[:3],
                   "license": "PSF-2.0", "url": "https://www.python.org", "authors": "Python Software Foundation", "files": found})
     return comps
@@ -205,10 +205,10 @@ def conda_components(problems):
     prefix = os.environ.get("RDKIT_PREFIX") or os.path.join(os.path.expanduser("~"), "rdkit_cpp")
     metas = glob.glob(os.path.join(prefix, "conda-meta", "*.json"))
     if not metas:
-        warn(problems, "bibliothèques de RDKit C++ non listées (pas d'environnement conda dans %s)" % prefix)
+        warn(problems, "RDKit C++ libraries not listed (no conda environment in %s)" % prefix)
         return []
-    # Exécutable déjà construit (python build_backend.py) : seuls les paquets dont une bibliothèque y a été copiée
-    # par PyInstaller sont livrés. Sinon, tous ceux qui fournissent une bibliothèque partagée (liste plus large).
+    # Executable already built (python build_backend.py): only the packages with a library copied into it
+    # by PyInstaller are shipped. Otherwise, all those that provide a shared library (wider list).
     built = {os.path.basename(p).lower() for p in glob.glob(os.path.join(ROOT, "scripts", "dist", "FragHub_Backend", "**", "*"), recursive=True)}
     comps = []
     for path in sorted(metas):
@@ -218,12 +218,12 @@ def conda_components(problems):
         if built:
             shared = [x for x in shared if os.path.basename(x).lower() in built]
         if not shared:
-            continue   # en-têtes, outils, bibliothèques non copiées : rien de livré
+            continue   # headers, tools, libraries not copied: nothing shipped
         pkg_dir = m.get("extracted_package_dir") or ""
         files = license_files(os.path.join(pkg_dir, "info"), max_depth=1) if pkg_dir else []
         files = [p for p in files if os.path.isfile(p)]
         if not files:
-            warn(problems, "texte de licence du paquet conda %s introuvable (cache des paquets vidé ?)" % m["name"])
+            warn(problems, "license text of conda package %s not found (package cache emptied?)" % m["name"])
         comps.append({"group": "C/C++ library (conda-forge)", "name": m["name"], "version": m.get("version", "?"),
                       "license": m.get("license") or "?", "url": "https://anaconda.org/conda-forge/" + m["name"],
                       "authors": "", "files": files})
@@ -238,13 +238,13 @@ def npm_components(problems):
         with open(lock_path, encoding="utf-8") as f:
             lock = json.load(f)["packages"]
     except (OSError, ValueError, KeyError) as e:
-        warn(problems, "paquets JavaScript non listés (%s : %s)" % (lock_path, e))
+        warn(problems, "JavaScript packages not listed (%s: %s)" % (lock_path, e))
         return []
     comps = []
     for name in NPM_BUNDLED:
         entry = lock.get("node_modules/" + name)
         if entry is None:
-            warn(problems, "paquet npm %s absent de package-lock.json (liste NPM_BUNDLED à revoir)" % name)
+            warn(problems, "npm package %s missing from package-lock.json (NPM_BUNDLED list to review)" % name)
             continue
         folder = os.path.join(GUI_DIR, "node_modules", *name.split("/"))
         files = license_files(folder, max_depth=0)
@@ -253,7 +253,7 @@ def npm_components(problems):
             with open(os.path.join(folder, "package.json"), encoding="utf-8") as f:
                 info = json.load(f)
         except (OSError, ValueError):
-            warn(problems, "paquet npm %s non installé (npm install dans GUI/) : texte de licence non repris" % name)
+            warn(problems, "npm package %s not installed (npm install in GUI/): license text not included" % name)
         lic = entry.get("license") or info.get("license") or "?"
         if isinstance(lic, dict):
             lic = lic.get("type", "?")
@@ -266,7 +266,7 @@ def npm_components(problems):
     return comps
 
 
-# --- Écriture ---
+# --- Writing ---
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.strip().splitlines()[0])
@@ -276,8 +276,8 @@ def main():
     comps = rust_components(problems) + python_components(problems) + conda_components(problems) + npm_components(problems)
     comps.sort(key=lambda c: (c["group"], c["name"].lower(), c["version"]))
 
-    # Paquet sans fichier de licence : texte type de sa licence (une seule des licences au choix « A OR B » suffit).
-    # Le texte Apache-2.0 est repris d'un autre paquet (il ne contient pas de copyright propre).
+    # Package without a license file: standard text of its license (one of the licenses of an "A OR B" choice is enough).
+    # The Apache-2.0 text is taken from another package (it contains no copyright of its own).
     apache = next((read_text(p) for c in comps for p in c["files"]
                    if re.search(r"apache", os.path.basename(p), re.I) and read_text(p).lstrip().startswith("Apache License")), None)
     for c in comps:
@@ -294,7 +294,7 @@ def main():
         else:
             continue
         c["generated"] = body
-    # Textes identiques (même fichier MIT ou Apache copié dans plusieurs paquets) : écrits une seule fois
+    # Identical texts (same MIT or Apache file copied into several packages): written only once
     texts = collections.OrderedDict()
     for c in comps:
         c["text_ids"] = []
@@ -337,8 +337,8 @@ def main():
         lines += ["", "-" * 80, "[%s] used by: %s" % (key, ", ".join(t["users"])), "-" * 80, "", t["body"]]
     with open(args.output, "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(lines) + "\n")
-    print("Écrit : %s (%d logiciels, %d textes de licence%s)" % (os.path.relpath(args.output, ROOT), len(comps), len(texts),
-          ", %d parties incomplètes" % len(problems) if problems else ""))
+    print("Written: %s (%d software components, %d license texts%s)" % (os.path.relpath(args.output, ROOT), len(comps), len(texts),
+          ", %d incomplete parts" % len(problems) if problems else ""))
 
 
 if __name__ == "__main__":

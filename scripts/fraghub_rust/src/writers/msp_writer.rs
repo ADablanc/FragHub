@@ -1,8 +1,8 @@
 // src/writers/msp_writer.rs
-//! Écriture des fichiers MSP : le texte de chaque spectre (spectra_to_msp::msp_text) est fabriqué EN PARALLÈLE par
-//! paquets et écrit DANS L'ORDRE, comme pour le CSV et le JSON. Avant, le texte de tous les spectres était préparé
-//! d'un coup puis gardé en mémoire jusqu'à la fin de l'écriture (plusieurs Go sur une base complète) ; les fichiers
-//! obtenus sont identiques.
+//! Writing of the MSP files: the text of each spectrum (spectra_to_msp::msp_text) is built IN PARALLEL in
+//! batches and written IN ORDER, as for CSV and JSON. Before, the text of all spectra was prepared
+//! at once and then kept in memory until the end of the writing (several GB on a full database); the resulting
+//! files are identical.
 use pyo3::prelude::*;
 use crate::spectrum::Spectrum;
 use std::borrow::Borrow;
@@ -16,23 +16,23 @@ use std::sync::Arc;
 
 use super::{WRITE_CHUNK, WRITE_CHUNKS_PER_ROUND};
 
-/// Écrit les fichiers MSP (MSP/POS, MSP/NEG), un par table de spectres.
+/// Writes the MSP files (MSP/POS, MSP/NEG), one per spectrum table.
 ///
 /// # Arguments
-/// * `py` (Python) : Token d'accès au GIL.
-/// * `libs` (&Libraries) : les 12 bibliothèques ; écrites en 8 fichiers, la DI avec le LC (Libraries::output_tables).
-/// * `output_directory` (&str) : Dossier cible.
-/// * `update` (bool) : Indicateur pour savoir s'il faut écraser ou ajouter (append) au fichier existant.
-/// * `progress_callback`, `total_items_callback`, `prefix_callback`, `item_type_callback` : Callbacks UI.
+/// * `py` (Python): GIL access token.
+/// * `libs` (&Libraries): the 12 libraries; written into 8 files, DI with LC (Libraries::output_tables).
+/// * `output_directory` (&str): target folder.
+/// * `update` (bool): flag telling whether to overwrite or append to the existing file.
+/// * `progress_callback`, `total_items_callback`, `prefix_callback`, `item_type_callback`: UI callbacks.
 ///
 /// # Returns
-/// * `PyResult<()>` : Succès ou erreur IO.
+/// * `PyResult<()>`: success or IO error.
 #[allow(clippy::too_many_arguments)]
 pub fn writting_msp_processing(
     py: Python, libs: &crate::splitter::Libraries, output_directory: &str, update: bool, progress_callback: Option<PyObject>, total_items_callback: Option<PyObject>, prefix_callback: Option<PyObject>, item_type_callback: Option<PyObject>,
 ) -> PyResult<()> {
 
-    // Injection directe (DI) écrite avec le LC : pas de fichier DI (le rapport garde LC et DI séparés)
+    // Direct injection (DI) written with LC: no DI file (the report keeps LC and DI separate)
     let out = libs.output_tables();
     let tasks: Vec<(&[&Spectrum], &str, &str)> = vec![
         (&out.pos_lc, "POS_LC.msp", "POS"),
@@ -53,7 +53,7 @@ pub fn writting_msp_processing(
     if let Some(cb) = &total_items_callback { cb.call1(py, (total_items, 0))?; }
 
     let global_processed = Arc::new(AtomicUsize::new(0));
-    // Octets écrits sur le disque, envoyés avec le nombre de spectres : affichés en MB / GB et MB/s / GB/s
+    // Bytes written to disk, sent with the number of spectra: shown in MB / GB and MB/s / GB/s
     let global_bytes = Arc::new(AtomicU64::new(0));
     let progress_cb = progress_callback.clone();
 
@@ -83,21 +83,21 @@ pub fn writting_msp_processing(
     Ok(())
 }
 
-/// Écrit (ou complète en mode mise à jour) un fichier MSP : chaque spectre, suivi d'une ligne vide.
-/// `progress(n, octets)` après n spectres écrits (et les octets correspondants).
+/// Writes (or extends in update mode) an MSP file: each spectrum, followed by an empty line.
+/// `progress(n, bytes)` after n spectra written (and the corresponding bytes).
 pub(crate) fn write_msp_file<S: Borrow<Spectrum> + Sync>(
     data_list: &[S],
     file_path: &Path,
     update: bool,
     progress: &(dyn Fn(usize, u64) + Sync),
 ) -> Result<(), String> {
-    // Noté avant écriture : remis comme avant si le run s'arrête (output_guard.rs)
+    // Recorded before writing: restored as before if the run stops (output_guard.rs)
     crate::output_guard::prepare(file_path, update && file_path.exists()).map_err(|e| e.to_string())?;
     let file = OpenOptions::new().write(true).create(true).append(update).truncate(!update).open(file_path).map_err(|e| e.to_string())?;
     let mut file = std::io::BufWriter::with_capacity(1 << 20, file);
     let round_size = WRITE_CHUNK * WRITE_CHUNKS_PER_ROUND;
     for round in data_list.chunks(round_size) {
-        crate::stop::check_str()?; // arrêt demandé (stop.rs)
+        crate::stop::check_str()?; // stop requested (stop.rs)
         let buffers: Vec<Vec<u8>> = round.par_chunks(WRITE_CHUNK).map(|chunk| {
             let mut out = Vec::with_capacity(chunk.len() * 4096);
             for spec in chunk {
@@ -120,10 +120,10 @@ pub(crate) fn write_msp_file<S: Borrow<Spectrum> + Sync>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use super::super::test_data::{jeu, dossier};
+    use super::super::test_data::{dataset, test_dir};
 
-    // Ancienne écriture : textes de tous les spectres préparés d'abord, puis écrits un par un.
-    fn ancien_msp(data_list: &[Spectrum], file_path: &Path, update: bool) {
+    // Old writing: texts of all spectra prepared first, then written one by one.
+    fn old_msp(data_list: &[Spectrum], file_path: &Path, update: bool) {
         let texts: Vec<String> = data_list.iter().map(msp_text).collect();
         let mut file = OpenOptions::new().write(true).create(true).append(update).truncate(!update).open(file_path).unwrap();
         for spec_str in &texts {
@@ -134,17 +134,17 @@ mod tests {
     }
 
     #[test]
-    fn msp_identique_a_l_ancienne_ecriture() {
-        let d = dossier("msp");
+    fn msp_identical_to_old_writing() {
+        let d = test_dir("msp");
         for &n in &[1usize, 2, 1999, 2000, 2001, 2000 * 64 + 3] {
-            let (_cols, specs) = jeu(n, 11 + n as u64);
+            let (_cols, specs) = dataset(n, 11 + n as u64);
             let (a, b) = (d.join(format!("a{n}.msp")), d.join(format!("b{n}.msp")));
-            ancien_msp(&specs, &a, false);
+            old_msp(&specs, &a, false);
             write_msp_file(&specs, &b, false, &|_, _| {}).unwrap();
-            // mode mise à jour : ajout à la suite
-            ancien_msp(&specs[..(n / 2).max(1)], &a, true);
+            // update mode: append at the end
+            old_msp(&specs[..(n / 2).max(1)], &a, true);
             write_msp_file(&specs[..(n / 2).max(1)], &b, true, &|_, _| {}).unwrap();
-            assert!(fs::read(&a).unwrap() == fs::read(&b).unwrap(), "MSP différent pour n = {n}");
+            assert!(fs::read(&a).unwrap() == fs::read(&b).unwrap(), "MSP differs for n = {n}");
         }
         let _ = fs::remove_dir_all(&d);
     }

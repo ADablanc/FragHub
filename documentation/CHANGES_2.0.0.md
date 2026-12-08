@@ -216,4 +216,4 @@ The report written at the end of a run (`report_<date>.html`) has a sober, scien
 
 ## Command line: source database and redirected output
 
-In command line mode (`--cli`), the database name of each input file is guessed from its name with the same rules as the INPUT tab of the interface (`scripts/database_name.py`); it used to be `Unknown` for every spectrum, so the report showed a single « NOT FOUND » database. When the output is redirected (to a file, or through `Tee-Object`), it is written in UTF-8: the progress bar characters made Python stop on a `charmap` error under Windows.
+In command line mode (`--cli`), the database name of each input file is guessed from its name with the same rules as the INPUT tab of the interface (`scripts/database_name.py`); it used to be `Unknown` for every spectrum, so the report showed a single "NOT FOUND" database. When the output is redirected (to a file, or through `Tee-Object`), it is written in UTF-8: the progress bar characters made Python stop on a `charmap` error under Windows.

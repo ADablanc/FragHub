@@ -1,19 +1,19 @@
 # -*- coding: utf-8 -*-
-"""Métriques de la base interne de FragHub, pour le README : nombres de molécules, champs remplis, et sunbursts des
-deux ontologies (ClassyFire, NPClassifier), avec et sans les classes inconnues.
+"""Metrics of the FragHub internal database, for the README: numbers of molecules, filled fields, and sunbursts of the
+two ontologies (ClassyFire, NPClassifier), with and without the unknown classes.
 
-Usage (à la racine du dépôt, avec la base installée dans datas/) :
+Usage (at the repository root, with the database installed in datas/):
     python scripts/build_dataset/database_metrics.py [--base datas/internal_databases.parquet] [--no-png]
 
-Écrit dans documentation/internal_database/ :
-- metrics.json : les nombres (repris dans le README) ;
-- internal_database_metrics.html : page interactive (Plotly, chargé depuis cdn.plot.ly) ;
+Writes into documentation/internal_database/:
+- metrics.json: the numbers (used in the README);
+- internal_database_metrics.html: interactive page (Plotly, loaded from cdn.plot.ly);
 - sunburst_classyfire.png, sunburst_classyfire_known.png, sunburst_npclassifier.png,
-  sunburst_npclassifier_known.png : images pour le README (GitHub n'affiche pas de page interactive). Les images
-  demandent `plotly` et `kaleido` (pip install plotly kaleido) ; sans eux, ou avec --no-png, elles ne sont pas faites.
+  sunburst_npclassifier_known.png: images for the README (GitHub does not show interactive pages). The images
+  need `plotly` and `kaleido` (pip install plotly kaleido); without them, or with --no-png, they are not made.
 
-Classe inconnue : valeur vide ou « NOT FOUND ». Les classifications multiples de NPClassifier (« Alkaloids|Terpenoids »)
-sont gardées telles qu'elles sont dans la base, comme une classe à part.
+Unknown class: empty value or "NOT FOUND". The multiple NPClassifier classifications ("Alkaloids|Terpenoids")
+are kept as they are in the database, as a class of their own.
 """
 import argparse
 import collections
@@ -35,22 +35,22 @@ ONTOLOGIES = {
 }
 FIELDS = ["INCHI", "SMILES", "FORMULA", "NAME", "EXACTMASS"]
 PLOTLY = "https://cdn.plot.ly/plotly-2.27.0.min.js"
-# Palette qualitative sobre (Tableau 10, lisible sur fond blanc) ; les niveaux inférieurs prennent des teintes plus
-# claires de la couleur de leur premier niveau, pour que la hiérarchie se lise d'un coup d'œil
+# Plain qualitative palette (Tableau 10, readable on a white background); the lower levels take lighter
+# tints of the colour of their first level, so that the hierarchy can be read at a glance
 COLORWAY = ["#4e79a7", "#f28e2b", "#e15759", "#76b7b2", "#59a14f", "#edc948", "#b07aa1", "#ff9da7", "#9c755f",
             "#bab0ac"]
 UNKNOWN_COLOR = "#e4e4e4"
-TINTS = {1: (0.0, 0.0), 2: (0.30, 0.45), 3: (0.55, 0.68)}   # part de blanc par niveau, alternée entre voisins
+TINTS = {1: (0.0, 0.0), 2: (0.30, 0.45), 3: (0.55, 0.68)}   # share of white per level, alternating between neighbours
 
 
 def tint(color, white):
-    """Mélange une couleur #rrggbb avec du blanc (white = 0 : couleur pure, 1 : blanc)."""
+    """Mixes a #rrggbb colour with white (white = 0: pure colour, 1: white)."""
     rgb = [int(color[i:i + 2], 16) for i in (1, 3, 5)]
     return "#" + "".join("%02x" % round(c + (255 - c) * white) for c in rgb)
 
 
 def clean(value):
-    """Classe lisible, ou UNKNOWN pour une valeur vide ou « NOT FOUND »."""
+    """Readable class, or UNKNOWN for an empty or "NOT FOUND" value."""
     if value is None:
         return UNKNOWN
     v = str(value).strip()
@@ -60,7 +60,7 @@ def clean(value):
 def count(base):
     files = sorted(glob.glob(os.path.join(base, "*.parquet"))) if os.path.isdir(base) else [base]
     if not files:
-        sys.exit("Base interne introuvable : %s (python scripts/internal_database.py)" % base)
+        sys.exit("Internal database not found: %s (python scripts/internal_database.py)" % base)
     total, filled = 0, collections.Counter()
     paths = {key: collections.Counter() for key in ONTOLOGIES}
     for f in files:
@@ -76,10 +76,10 @@ def count(base):
 
 
 def sunburst(paths, keep_unknown):
-    """Données Plotly (ids, labels, parents, values) d'un sunburst à trois niveaux.
+    """Plotly data (ids, labels, parents, values) of a three-level sunburst.
 
-    Sans les inconnus : seules les molécules sans aucune classe (inconnues aux trois niveaux) sont retirées. Une
-    molécule classée à un niveau au moins garde toutes ses cases, « Unknown » compris aux autres niveaux."""
+    Without the unknowns: only the molecules with no class at all (unknown at all three levels) are removed. A
+    molecule classified at one level at least keeps all its cells, including "Unknown" at the other levels."""
     values = collections.Counter()
     for path, n in paths.items():
         if not keep_unknown and all(c == UNKNOWN for c in path):
@@ -96,7 +96,7 @@ def sunburst(paths, keep_unknown):
         else:
             top_color[t] = COLORWAY[i % len(COLORWAY)]
             i += 1
-    rank = collections.Counter()   # rang de chaque case parmi ses sœurs, pour alterner les teintes
+    rank = collections.Counter()   # rank of each cell among its siblings, to alternate the tints
     for path in sorted(values, key=lambda p: (len(p), -values[p])):
         ids.append(" / ".join(path))
         labels.append(path[-1])
@@ -211,7 +211,7 @@ def pngs(charts, meta):
     try:
         import plotly.graph_objects as go
     except ImportError:
-        print("plotly absent : pas d'images (pip install plotly kaleido)")
+        print("plotly missing: no images (pip install plotly kaleido)")
         return
     for name, c in charts.items():
         ontology = "ClassyFire" if name.startswith("classyfire") else "NPClassifier"
@@ -226,10 +226,10 @@ def pngs(charts, meta):
         path = os.path.join(OUT, "sunburst_%s.png" % name)
         try:
             fig.write_image(path, width=900, height=900, scale=2)
-        except Exception as e:  # noqa: BLE001 — kaleido ou Chrome absent
-            print("image non faite (%s) : %s" % (path, e))
+        except Exception as e:  # noqa: BLE001 — kaleido or Chrome missing
+            print("image not made (%s): %s" % (path, e))
             return
-        print("écrit :", os.path.relpath(path, ROOT))
+        print("written:", os.path.relpath(path, ROOT))
 
 
 def main():
@@ -247,7 +247,7 @@ def main():
     meta = {"version": ref["version"], "doi": ref["doi"], "summary": summary(total, filled, paths)}
     os.makedirs(OUT, exist_ok=True)
     with open(os.path.join(OUT, "metrics.json"), "w", encoding="utf-8", newline="\n") as f:
-        json.dump(meta, f, ensure_ascii=False, indent=1)   # les données des sunbursts sont dans la page HTML
+        json.dump(meta, f, ensure_ascii=False, indent=1)   # the sunburst data is in the HTML page
     with open(os.path.join(OUT, "internal_database_metrics.html"), "w", encoding="utf-8", newline="\n") as f:
         f.write(html_page(meta, charts))
     print(json.dumps(meta["summary"], indent=1))

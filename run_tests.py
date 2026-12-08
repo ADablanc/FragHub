@@ -1,17 +1,17 @@
-"""Lance tous les tests de FragHub : moteur Rust (cargo test), Python (pytest), interface (vitest).
+"""Runs all the FragHub tests: Rust engine (cargo test), Python (pytest), interface (vitest).
 
-Usage :  python run_tests.py                  tout
-         python run_tests.py --rust           seulement le moteur Rust
-         python run_tests.py --python         seulement les tests Python (dossier tests/)
-         python run_tests.py --gui            seulement l'interface (GUI/)
-         python run_tests.py --rust adduit    un filtre : seulement les tests dont le nom contient « adduit »
-         python run_tests.py --fast           sans le test de bout en bout (tout FragHub, une à deux minutes)
-         python run_tests.py --dry-run        affiche les commandes sans les lancer
+Usage:   python run_tests.py                  everything
+         python run_tests.py --rust           only the Rust engine
+         python run_tests.py --python         only the Python tests (tests/ folder)
+         python run_tests.py --gui            only the interface (GUI/)
+         python run_tests.py --rust adduct    a filter: only the tests whose name contains "adduct"
+         python run_tests.py --fast           without the end-to-end test (all of FragHub, one to two minutes)
+         python run_tests.py --dry-run        shows the commands without running them
 
-Le script règle lui-même ce que les tests demandent (rien à taper avant) :
-  - Windows : DLL de RDKit C++ (~/rdkit_cpp/Library/bin ou RDKIT_PREFIX) et de Python (python3xx.dll) dans le PATH ;
-  - macOS / Linux : édition de liens avec libpython (PyO3 ne la fait pas pour un module Python).
-Voir TESTS.md pour le détail.
+The script itself sets up what the tests need (nothing to type beforehand):
+  - Windows: RDKit C++ DLLs (~/rdkit_cpp/Library/bin or RDKIT_PREFIX) and Python DLL (python3xx.dll) in PATH;
+  - macOS / Linux: linking with libpython (PyO3 does not do it for a Python module).
+See TESTS.md for details.
 """
 import os
 import subprocess
@@ -26,7 +26,7 @@ FAST = "--fast" in sys.argv
 
 
 def venv_python_info():
-    """Dossier de base, dossier des bibliothèques et version du Python du .venv (celui que PyO3 utilise)."""
+    """Base folder, library folder and version of the .venv Python (the one PyO3 uses)."""
     code = ("import sys, sysconfig; print(sys.base_prefix); print(sysconfig.get_config_var('LIBDIR') or ''); "
             "print(sysconfig.get_config_var('LDVERSION') or sysconfig.get_python_version())")
     out = subprocess.run([str(venv_bin("python")), "-c", code], capture_output=True, text=True, check=True).stdout
@@ -35,7 +35,7 @@ def venv_python_info():
 
 
 def test_env():
-    """Variables d'environnement des tests (voir l'en-tête)."""
+    """Environment variables of the tests (see the header)."""
     env = os.environ.copy()
     env["RDKIT_PREFIX"] = str(RDKIT_PREFIX)
     if DRY_RUN or not venv_bin("python").exists():
@@ -43,7 +43,7 @@ def test_env():
     base, libdir, ldversion = venv_python_info()
     if IS_WINDOWS:
         rdkit_bin = RDKIT_PREFIX / "Library" / "bin"
-        # RDKit C++ en premier : un autre RDKit plus ancien dans le PATH (environnement conda) a des DLL du même nom
+        # RDKit C++ first: another, older RDKit in PATH (conda environment) has DLLs with the same names
         env["PATH"] = os.pathsep.join([str(rdkit_bin), base, env.get("PATH", "")])
     else:
         flags = f"-L {libdir} -l dylib=python{ldversion} -C link-arg=-Wl,-rpath,{libdir}"
@@ -63,39 +63,39 @@ def launch(cmd, cwd, env):
 
 
 def rust(env, filters):
-    step("Moteur Rust : cargo test")
-    cargo = require_tool("cargo", "Installez Rust : https://rustup.rs")
+    step("Rust engine: cargo test")
+    cargo = require_tool("cargo", "Install Rust: https://rustup.rs")
     if not (RDKIT_PREFIX / ("Library" if IS_WINDOWS else "") / "include" / "rdkit").is_dir() and not DRY_RUN:
-        raise BuildError(f"RDKit C++ introuvable dans {RDKIT_PREFIX} (voir TESTS.md, « Ce qu'il faut installer »).")
+        raise BuildError(f"RDKit C++ not found in {RDKIT_PREFIX} (see TESTS.md, \"What to install\").")
     return launch([cargo, "test", "--lib", *filters], RUST_DIR, env)
 
 
 def python(env, filters):
-    step("Python : pytest (dossier tests/)")
+    step("Python: pytest (tests/ folder)")
     py = venv_bin("python")
     if not py.exists() and not DRY_RUN:
-        raise BuildError("Environnement .venv introuvable : lancez « uv sync » à la racine du projet.")
+        raise BuildError("Environment .venv not found: run \"uv sync\" at the project root.")
     cmd = [py, "-m", "pytest", "tests"]
     if filters:
         cmd += ["-k", " or ".join(filters)]
     if FAST:
-        cmd += ["-m", "not bout_en_bout"]
+        cmd += ["-m", "not end_to_end"]
     return launch(cmd, ROOT, env)
 
 
 def gui(env, filters):
-    step("Interface : vitest (GUI/)")
+    step("Interface: vitest (GUI/)")
     import json
     with open(GUI_DIR / "package.json", encoding="utf-8") as f:
         scripts = json.load(f).get("scripts", {})
     if "test" not in scripts:
-        print("  (pas encore de tests pour l'interface : rien à lancer)")
+        print("  (no interface tests yet: nothing to run)")
         return None
-    npm = require_tool("npm.cmd" if IS_WINDOWS else "npm", "Installez Node.js : https://nodejs.org")
-    # node_modules présent mais sans Vitest (installé avant l'ajout des tests) : même message
+    npm = require_tool("npm.cmd" if IS_WINDOWS else "npm", "Install Node.js: https://nodejs.org")
+    # node_modules present but without Vitest (installed before the tests were added): same message
     vitest = GUI_DIR / "node_modules" / ".bin" / ("vitest.cmd" if IS_WINDOWS else "vitest")
     if not vitest.exists() and not DRY_RUN:
-        raise BuildError("Outils de test de l'interface absents : lancez « npm install » dans GUI/.")
+        raise BuildError("Interface test tools missing: run \"npm install\" in GUI/.")
     cmd = [npm, "run", "test"]
     if filters:
         cmd += ["--", "-t", filters[0]]
@@ -120,15 +120,15 @@ def main():
         fail(str(e))
         return 1
     except KeyboardInterrupt:
-        fail("Interrompu par l'utilisateur.")
+        fail("Interrupted by the user.")
         return 130
     print()
     for name, passed in results.items():
         if passed is None:
-            print(f"  {name} : pas de tests")
+            print(f"  {name}: no tests")
         else:
-            (ok if passed else fail)(f"{name} : {'tous les tests passent' if passed else 'au moins un test échoue (voir plus haut)'}")
-    print(f"Durée : {format_duration(time.time() - start)}")
+            (ok if passed else fail)(f"{name}: {'all tests pass' if passed else 'at least one test fails (see above)'}")
+    print(f"Duration: {format_duration(time.time() - start)}")
     return 0 if all(r is not False for r in results.values()) else 1
 
 

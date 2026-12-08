@@ -1,24 +1,24 @@
 # -*- coding: utf-8 -*-
 """
-Fabrique l'archive de la base interne de FragHub, à publier sur Zenodo.
+Builds the archive of the FragHub internal database, to be published on Zenodo.
 
-La base n'est pas dans le dépôt git : FragHub la télécharge depuis Zenodo quand elle manque
-(scripts/internal_database.py), d'après le fichier de référence datas/internal_database.json.
+The database is not in the git repository: FragHub downloads it from Zenodo when it is missing
+(scripts/internal_database.py), based on the reference file datas/internal_database.json.
 
-L'archive contient les fichiers part_XXXX.parquet tels quels (sans compression : ils sont déjà compressés), dans
-l'ordre de leur nom et avec une date fixe : la même base donne la même archive et la même somme, à condition
-d'utiliser la même version de Python (l'en-tête zip écrit par Python varie un peu d'une version à l'autre).
-RIEN N'EST ENVOYÉ : le script écrit l'archive et le fichier de référence dans scratch/.
+The archive contains the part_XXXX.parquet files as they are (no compression: they are already compressed), in
+name order and with a fixed date: the same database gives the same archive and the same checksum, provided
+the same Python version is used (the zip header written by Python varies a little from one version to another).
+NOTHING IS UPLOADED: the script writes the archive and the reference file into scratch/.
 
-Publier une nouvelle version de la base :
-  1. sur Zenodo, ouvrir le dépôt de la base, « New version » : le numéro du nouveau dépôt est réservé tout de suite
-     (il est dans l'adresse du brouillon et dans son DOI) ;
-  2. python scripts/build_dataset/make_archive.py --version AAAA-MM-JJ --record NUMERO
-  3. déposer scratch/internal_database/internal_database_<version>.zip dans le brouillon, publier ;
-  4. copier scratch/internal_database/internal_database_<version>.json sur datas/internal_database.json, commiter.
+Publishing a new version of the database:
+  1. on Zenodo, open the database record, "New version": the number of the new record is reserved at once
+     (it is in the draft address and in its DOI);
+  2. python scripts/build_dataset/make_archive.py --version YYYY-MM-DD --record NUMBER
+  3. upload scratch/internal_database/internal_database_<version>.zip to the draft, publish;
+  4. copy scratch/internal_database/internal_database_<version>.json over datas/internal_database.json, commit.
 
-Options : --base DOSSIER (défaut datas/internal_databases.parquet), --output DOSSIER (défaut scratch/internal_database)
-Python 3.7 ou plus, aucune dépendance.
+Options: --base FOLDER (default datas/internal_databases.parquet), --output FOLDER (default scratch/internal_database)
+Python 3.7 or later, no dependencies.
 """
 import argparse
 import hashlib
@@ -42,9 +42,9 @@ def sha256(path):
 
 def previous_versions(new_version):
     """
-    Versions publiées avant celle-ci, reprises de datas/internal_database.json (la version qu'il décrit, puis sa liste
-    "previous_versions") : FragHub reconnaît ainsi une ancienne base publiée et la remplace par la nouvelle
-    (scripts/internal_database.py). Seuls le nom et la taille des fichiers servent.
+    Versions published before this one, taken from datas/internal_database.json (the version it describes, then its
+    "previous_versions" list): FragHub thereby recognizes an old published database and replaces it with the new one
+    (scripts/internal_database.py). Only the file names and sizes are used.
     """
     try:
         with open(os.path.join(ROOT, "datas", "internal_database.json"), encoding="utf-8") as f:
@@ -60,22 +60,22 @@ def previous_versions(new_version):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Fabrique l'archive de la base interne de FragHub.")
+    ap = argparse.ArgumentParser(description="Builds the archive of the FragHub internal database.")
     ap.add_argument("--base", default=os.path.join(ROOT, "datas", "internal_databases.parquet"))
-    ap.add_argument("--version", required=True, help="version de la base, par exemple 2026-11-12")
-    ap.add_argument("--record", help="numéro du dépôt Zenodo (réservé dès le brouillon) ; sans lui, adresse et DOI restent vides")
+    ap.add_argument("--version", required=True, help="database version, for example 2026-11-12")
+    ap.add_argument("--record", help="Zenodo record number (reserved as soon as the draft exists); without it, address and DOI stay empty")
     ap.add_argument("--output", default=os.path.join(ROOT, "scratch", "internal_database"))
     a = ap.parse_args()
     if not re.match(r"^[0-9A-Za-z][0-9A-Za-z._-]*$", a.version):
-        sys.exit("Version refusée (lettres, chiffres, point, tiret, souligné) : %s" % a.version)
+        sys.exit("Version rejected (letters, digits, dot, hyphen, underscore): %s" % a.version)
     if a.record and not a.record.isdigit():
-        sys.exit("--record attend le numéro du dépôt Zenodo (des chiffres) : %s" % a.record)
+        sys.exit("--record expects the Zenodo record number (digits): %s" % a.record)
     names = sorted(f for f in os.listdir(a.base) if re.match(r"^part_\d{4}\.parquet$", f))
     if not names:
-        sys.exit("Aucun fichier part_XXXX.parquet dans %s" % a.base)
+        sys.exit("No part_XXXX.parquet file in %s" % a.base)
     other = sorted(f for f in os.listdir(a.base) if f not in names)
     if other:
-        print("Laissés hors de l'archive : %s" % ", ".join(other))
+        print("Left out of the archive: %s" % ", ".join(other))
 
     os.makedirs(a.output, exist_ok=True)
     name = "internal_database_%s.zip" % a.version
@@ -84,26 +84,26 @@ def main():
     with zipfile.ZipFile(dst + ".tmp", "w", zipfile.ZIP_STORED, allowZip64=True) as z:
         for f in names:
             src = os.path.join(a.base, f)
-            info = zipfile.ZipInfo(f, date_time=(1980, 1, 1, 0, 0, 0))   # date fixe : archive reproductible
+            info = zipfile.ZipInfo(f, date_time=(1980, 1, 1, 0, 0, 0))   # fixed date: reproducible archive
             info.compress_type = zipfile.ZIP_STORED
             info.external_attr = 0o644 << 16
             with open(src, "rb") as i, z.open(info, "w", force_zip64=True) as o:
                 for block in iter(lambda: i.read(BLOCK), b""):
                     o.write(block)
             files.append({"name": f, "size": os.path.getsize(src), "sha256": sha256(src)})
-            print("  %s ajouté (%d octets)" % (f, files[-1]["size"]), flush=True)
+            print("  %s added (%d bytes)" % (f, files[-1]["size"]), flush=True)
 
-    # relecture : chaque fichier de l'archive doit être identique à sa source
+    # re-read: each file of the archive must be identical to its source
     with zipfile.ZipFile(dst + ".tmp") as z:
         if z.namelist() != names:
-            raise RuntimeError("liste des fichiers de l'archive inattendue")
+            raise RuntimeError("unexpected list of files in the archive")
         for entry in files:
             h = hashlib.sha256()
             with z.open(entry["name"]) as i:
                 for block in iter(lambda: i.read(BLOCK), b""):
                     h.update(block)
             if h.hexdigest() != entry["sha256"]:
-                raise RuntimeError("%s : contenu de l'archive différent de la source" % entry["name"])
+                raise RuntimeError("%s: archive content differs from the source" % entry["name"])
     os.replace(dst + ".tmp", dst)
 
     url = "https://zenodo.org/records/%s/files/%s?download=1" % (a.record, name) if a.record else ""
@@ -115,13 +115,13 @@ def main():
         json.dump(reference, f, indent=2)
         f.write("\n")
 
-    print("\nArchive   : %s (%d octets, %d fichiers, relue et identique aux sources)" % (dst, reference["size"], len(files)))
+    print("\nArchive   : %s (%d bytes, %d files, re-read and identical to the sources)" % (dst, reference["size"], len(files)))
     print("SHA-256   : %s" % reference["sha256"])
-    print("Référence : %s" % ref_path)
+    print("Reference : %s" % ref_path)
     if a.record:
-        print("Après publication sur Zenodo, copier la référence sur datas/internal_database.json et commiter.")
+        print("After publishing on Zenodo, copy the reference over datas/internal_database.json and commit.")
     else:
-        print("Sans --record : l'adresse et le DOI de la référence sont vides, à compléter avant de la copier dans datas/.")
+        print("Without --record: the address and DOI of the reference are empty, to be filled in before copying it into datas/.")
 
 
 if __name__ == "__main__":

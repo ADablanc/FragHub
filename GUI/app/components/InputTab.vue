@@ -132,8 +132,8 @@ const fileNames = computed(() => {
   return parameters.value.input_directory.map(path => path.split(/[/\\]/).pop())
 })
 
-// Ajoute des fichiers à la liste, sans doublon : un fichier déjà choisi n'est pas ajouté une deuxième fois. Avant, il
-// était lu deux fois, et en retirer un effaçait le nom de base de l'autre (les noms de base sont rangés par chemin).
+// Adds files to the list, without duplicates: a file already chosen is not added a second time. Previously, it
+// was read twice, and removing one erased the database name of the other (database names are stored by path).
 const addFiles = (paths) => {
   if (!parameters.value.input_directory) parameters.value.input_directory = []
   if (!parameters.value.input_db_names) parameters.value.input_db_names = {}
@@ -141,7 +141,7 @@ const addFiles = (paths) => {
   const added = paths.filter((p) => !known.has(p) && known.add(p))
   if (added.length === 0) return
   parameters.value.input_directory = [...parameters.value.input_directory, ...added]
-  // Base d'origine devinée d'après le nom du fichier (« Unknown » sinon), modifiable ensuite dans la liste
+  // Source database guessed from the file name ("Unknown" otherwise), can then be changed in the list
   added.forEach((p) => {
     if (!parameters.value.input_db_names[p]) parameters.value.input_db_names[p] = guessDatabaseName(p)
   })

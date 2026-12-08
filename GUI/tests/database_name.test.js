@@ -1,10 +1,10 @@
-// Tests du nom de base deviné d'après le nom du fichier d'entrée (app/utils/database_name.js).
+// Tests of the database name guessed from the input file name (app/utils/database_name.js).
 import { describe, it, expect } from 'vitest'
 import { guessDatabaseName, DATABASE_NAMES } from '~/utils/database_name.js'
 
 describe('guessDatabaseName', () => {
-  it('reconnaît les fichiers habituels des bases publiques', () => {
-    const attendus = {
+  it('recognizes the usual files of the public databases', () => {
+    const expected = {
       '20241003_enamdisc_neg_ms2.mgf': 'MSnLib',
       '20241003_enammol_pos_ms2.mgf': 'MSnLib',
       '20241003_mcebio_neg_ms2.mgf': 'MSnLib',
@@ -26,23 +26,23 @@ describe('guessDatabaseName', () => {
       'MSBNK-RIKEN-PR100001.txt.msp': 'MassBank',
       'CCMSLIB00000001547.mgf': 'GNPS',
     }
-    for (const [fichier, base] of Object.entries(attendus)) expect(guessDatabaseName(fichier), fichier).toBe(base)
+    for (const [file, database] of Object.entries(expected)) expect(guessDatabaseName(file), file).toBe(database)
   })
 
-  it('ne regarde que le nom du fichier, pas les dossiers, quel que soit le séparateur', () => {
+  it('looks only at the file name, not the folders, whatever the separator', () => {
     expect(guessDatabaseName('C:\\GNPS\\data\\MoNA.msp')).toBe('MoNA')
-    expect(guessDatabaseName('/home/axel/MoNA/mes_spectres.mgf')).toBe('Unknown')
+    expect(guessDatabaseName('/home/axel/MoNA/my_spectra.mgf')).toBe('Unknown')
   })
 
-  it('nom non reconnu ou mot pris dans un autre mot : « Unknown »', () => {
-    expect(guessDatabaseName('mes_spectres.msp')).toBe('Unknown')
+  it('unrecognized name or word inside another word: "Unknown"', () => {
+    expect(guessDatabaseName('my_spectra.msp')).toBe('Unknown')
     expect(guessDatabaseName('monacolin_standards.mgf')).toBe('Unknown')
     expect(guessDatabaseName('irrespective.msp')).toBe('Unknown')
     expect(guessDatabaseName('')).toBe('Unknown')
     expect(guessDatabaseName(undefined)).toBe('Unknown')
   })
 
-  it('chaque base devinée figure dans la liste proposée', () => {
+  it('each guessed database is in the offered list', () => {
     for (const f of ['x_enamdisc.mgf', 'msms-public.msp', 'spectraverse.mgf', 'mona.msp', 'gnps.mgf', 'massbank.msp',
       'hmdb.csv', 'nist.msp', 'respect.msp']) {
       expect(DATABASE_NAMES).toContain(guessDatabaseName(f))

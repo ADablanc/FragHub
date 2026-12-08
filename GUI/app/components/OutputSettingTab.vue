@@ -41,7 +41,7 @@ const formats = [
   { label: 'mzSpecLib (JSON)', key: 'mzspeclib_json' }
 ]
 
-// Initialisation des valeurs par défaut à 1.0 (ON) comme dans le script Python
+// Initialize the default values to 1.0 (ON) as in the Python script
 const initDefaults = () => {
   formats.forEach(f => {
     if (parameters.value[f.key] === undefined) {
@@ -54,7 +54,7 @@ initDefaults()
 </script>
 
 <style scoped>
-/* Pour garder la même taille de switch que les autres onglets */
+/* To keep the same switch size as the other tabs */
 .scale-switch {
   transform: scale(1.1);
 }

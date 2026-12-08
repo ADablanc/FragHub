@@ -3,16 +3,16 @@ use pyo3::prelude::*;
 use rayon::prelude::*;
 use crate::spectrum::Spectrum;
 
-/// Complète les spectres avec les données issues de PubChem.
+/// Completes the spectra with data from PubChem.
 ///
-/// Pour un développeur Python : Au lieu de faire un `.merge()` extrêmement coûteux
-/// en RAM avec Pandas, on itère simplement sur notre liste de spectres (`iter_mut()`).
-/// Si l'INCHIKEY du spectre existe dans la base interne `compound_db` (déjà chargée en RAM
-/// par `loading_db.rs`), on complète le spectre sans recréer de nouvelle table (voir `fill_from_db`) :
-/// - NAME : toujours le nom de la base (nom de référence, le même pour tous les spectres d'une molécule) ;
-/// - INCHI, SMILES, FORMULA, EXACTMASS, AVERAGEMASS : seulement si le champ du spectre est vide. RDKit les a
-///   calculés juste avant à partir de la structure du spectre, cohérente avec sa clé ; avant, la base les
-///   écrasait, et une ligne fausse de la base (MoNA CoA : INCHI = « InChI=1 ») passait à tous les spectres.
+/// For a Python developer: instead of doing an extremely RAM-hungry `.merge()`
+/// with Pandas, we simply iterate over our list of spectra (`iter_mut()`).
+/// If the spectrum's INCHIKEY exists in the internal database `compound_db` (already loaded in RAM
+/// by `loading_db.rs`), the spectrum is completed without creating a new table (see `fill_from_db`):
+/// - NAME: always the database name (reference name, the same for every spectrum of a molecule);
+/// - INCHI, SMILES, FORMULA, EXACTMASS, AVERAGEMASS: only if the spectrum field is empty. RDKit has just
+///   computed them from the spectrum's structure, consistent with its key; previously, the database
+///   overwrote them, and a wrong database row (MoNA CoA: INCHI = "InChI=1") spread to every spectrum.
 pub fn complete_from_pubchem_datas(
     py: Python,
     mut spectrum_list: Vec<Spectrum>,
@@ -29,19 +29,19 @@ pub fn complete_from_pubchem_datas(
     let total_items = spectrum_list.len();
     if let Some(cb) = &total_items_callback { cb.call1(py, (total_items, 0))?; }
 
-    // --- Step 2: Récupération de la base interne (PubChem + ontologies) depuis Rust Global State ---
+    // --- Step 2: Fetching the internal database (PubChem + ontologies) from the Rust Global State ---
     let state = crate::global_state::STATE.read().unwrap();
     let db = &state.compound_db;
 
     let columns_to_update = ["INCHI", "SMILES", "FORMULA", "NAME", "EXACTMASS", "AVERAGEMASS"];
-    // Numéros de colonnes calculés une fois pour toutes (None si la colonne n'existe pas dans la base)
+    // Column numbers computed once and for all (None if the column does not exist in the database)
     let column_ids: Vec<(&str, Option<usize>)> = columns_to_update.iter().map(|c| (*c, db.column_id(c))).collect();
     let mut processed = 0;
     let chunk_size = 500;
 
-    // --- Step 3: Boucle de mise à jour (Multithreaded) ---
+    // --- Step 3: Update loop (Multithreaded) ---
     for chunk in spectrum_list.chunks_mut(chunk_size) {
-        crate::stop::check()?; // arrêt demandé (stop.rs)
+        crate::stop::check()?; // stop requested (stop.rs)
         py.allow_threads(|| {
             chunk.par_iter_mut().for_each(|spec| {
                 let inchikey = spec.metadata.get("INCHIKEY").cloned().unwrap_or_default();
@@ -67,12 +67,12 @@ pub fn complete_from_pubchem_datas(
     Ok(spectrum_list)
 }
 
-/// Colonne prise dans la base même si le spectre a déjà une valeur.
+/// Column taken from the database even if the spectrum already has a value.
 const ALWAYS_FROM_DB: &[&str] = &["NAME"];
 
-/// Recopie une valeur de la base dans le spectre : toujours pour NAME, sinon seulement si le champ du spectre
-/// est vide (absent, vide ou « vide » écrit : nan, N/A… selon EMPTY_PATTERN). Une valeur vide de la base n'est
-/// jamais recopiée.
+/// Copies a database value into the spectrum: always for NAME, otherwise only if the spectrum field
+/// is empty (missing, blank or a written "empty": nan, N/A... per EMPTY_PATTERN). An empty database value is
+/// never copied.
 fn fill_from_db(metadata: &mut std::collections::HashMap<String, String>, col: &str, db_value: String) {
     if db_value.trim().is_empty() || db_value.to_lowercase() == "nan" {
         return;
@@ -90,26 +90,26 @@ mod tests {
     use std::collections::HashMap;
 
     #[test]
-    fn nom_de_la_base_le_reste_seulement_si_vide() {
+    fn name_from_database_rest_only_if_empty() {
         let mut m: HashMap<String, String> = HashMap::new();
         m.insert("NAME".into(), "octanoyl-CoA; (Acyl-CoA); [M+H]+;".into());
         m.insert("INCHI".into(), "InChI=1S/C29H50N7O17P3S/t18-/m1/s1".into());
         m.insert("SMILES".into(), "CCCCCCCC(=O)SCC".into());
         m.insert("FORMULA".into(), "nan".into());
-        // Nom : celui de la base remplace celui du spectre
+        // Name: the database one replaces the spectrum one
         fill_from_db(&mut m, "NAME", "Octanoyl-CoA".into());
         assert_eq!(m["NAME"], "Octanoyl-CoA");
-        // Structure du spectre gardée, même si la base en a une autre (ligne fausse « InChI=1 »)
+        // Spectrum structure kept, even if the database has another one (wrong row "InChI=1")
         fill_from_db(&mut m, "INCHI", "InChI=1".into());
         fill_from_db(&mut m, "SMILES", "O=C(SCC)CCCCCCC".into());
         assert_eq!(m["INCHI"], "InChI=1S/C29H50N7O17P3S/t18-/m1/s1");
         assert_eq!(m["SMILES"], "CCCCCCCC(=O)SCC");
-        // Champ vide (« nan ») ou absent : rempli par la base
+        // Empty ("nan") or missing field: filled from the database
         fill_from_db(&mut m, "FORMULA", "C29H50N7O17P3S".into());
         fill_from_db(&mut m, "EXACTMASS", "893.21967".into());
         assert_eq!(m["FORMULA"], "C29H50N7O17P3S");
         assert_eq!(m["EXACTMASS"], "893.21967");
-        // Valeur vide de la base : rien n'est changé, même pour NAME
+        // Empty database value: nothing changes, even for NAME
         fill_from_db(&mut m, "NAME", "".into());
         fill_from_db(&mut m, "AVERAGEMASS", "nan".into());
         assert_eq!(m["NAME"], "Octanoyl-CoA");

@@ -1,21 +1,21 @@
-// Passerelle C++ vers RDKit pour FragHub.
+// C++ bridge to RDKit for FragHub.
 //
-// Traitement d'une molécule (process_single), dans cet ordre :
-//   1. lecture de l'InChI ou du SMILES ;
-//   2. dessalage : si la structure a plusieurs composants (sel, contre-ion), on garde celui dont le m/z
-//      attendu pour l'adduit correspond au m/z précurseur (sinon le plus gros si les autres sont petits) ;
-//   3. neutralisation de la charge ;
-//   4. IDENTIFIANTS (InChI, InChIKey) et formule / masses, calculés sur cette molécule : InChI STANDARD de la
-//      molécule mesurée, comparable à PubChem et à la base interne ;
-//   5. tautomère canonique RDKit, en gardant la stéréochimie, utilisé SEULEMENT pour écrire le SMILES
-//      (SMILES normalisés). Si ce tautomère change l'InChI (ex. céto/énol, double liaison déplacée), il ne
-//      décrit plus la même molécule : on écrit alors le SMILES de la molécule de l'étape 3.
+// Processing of one molecule (process_single), in this order:
+//   1. reading of the InChI or the SMILES;
+//   2. desalting: if the structure has several components (salt, counter-ion), keep the one whose expected
+//      m/z for the adduct matches the precursor m/z (otherwise the largest one if the others are small);
+//   3. charge neutralization;
+//   4. IDENTIFIERS (InChI, InChIKey) and formula / masses, computed on this molecule: STANDARD InChI of the
+//      measured molecule, comparable with PubChem and the internal database;
+//   5. RDKit canonical tautomer, keeping the stereochemistry, used ONLY to write the SMILES
+//      (normalized SMILES). If this tautomer changes the InChI (e.g. keto/enol, moved double bond), it no
+//      longer describes the same molecule: the SMILES of the molecule from step 3 is written instead.
 //
-// Historique : jusqu'à la version 2.0.0 (dev), copie exacte de l'ancien rdkit_worker.py. Changements :
-// dessalage des InChI (avant : seulement des SMILES), adduits lus dans adduct_to_convert.csv, InChI/InChIKey
-// calculés AVANT le tautomère (avant : après, ce qui effaçait la stéréo de ~6 % des molécules et changeait
-// le squelette de ~2,6 %), tautomère sans perte de stéréo.
-// La mise en forme des masses en texte (str(float) en Python) est faite côté Rust.
+// History: up to version 2.0.0 (dev), exact copy of the old rdkit_worker.py. Changes:
+// desalting of InChIs (before: only SMILES), adducts read from adduct_to_convert.csv, InChI/InChIKey
+// computed BEFORE the tautomer (before: after, which erased the stereo of ~6% of the molecules and changed
+// the skeleton of ~2.6%), tautomer without loss of stereo.
+// Formatting the masses as text (str(float) in Python) is done on the Rust side.
 
 #include "fraghub_rust/src/rdkit_native/shim.h"
 #include "fraghub_rust/src/rdkit_native/mod.rs.h"
@@ -42,7 +42,7 @@ namespace fraghub {
 
 using RDKit::ROMol;
 
-// --- Table des adduits : copie exacte de ADDUCT_TABLE (ancien rdkit_worker.py), mêmes expressions ---
+// --- Adduct table: exact copy of ADDUCT_TABLE (old rdkit_worker.py), same expressions ---
 namespace {
 const double H = 1.007276, Na = 22.989218, K = 38.963158, Li = 6.015123, NH4 = 18.034164,
              H2O = 18.010565, NH3 = 17.026549, ACN = 41.026549;
@@ -80,12 +80,12 @@ const std::map<std::string, Adduct> &adduct_table() {
   return t;
 }
 
-// Adduit du spectre pour le dessalage. Si l'adduit est dans adduct_to_convert.csv, Rust passe ses
-// paramètres (n molécules, différence de masse totale, charge) ; sinon on cherche dans la table ci-dessus.
+// Adduct of the spectrum for desalting. If the adduct is in adduct_to_convert.csv, Rust passes its
+// parameters (n molecules, total mass difference, charge); otherwise look it up in the table above.
 struct AdductParams { bool known; int mult; double delta; int charge; };
 
-// calc_expected_mz : renvoie false si l'adduit est inconnu.
-// `ptype` est déjà débarrassé de ses espaces (fait côté Rust).
+// calc_expected_mz: returns false if the adduct is unknown.
+// `ptype` is already stripped of its whitespace (done on the Rust side).
 bool calc_expected_mz(double neutral_mass, const std::string &ptype, const AdductParams &csv, double &out) {
   if (csv.known && csv.charge > 0) {
     out = (csv.mult * neutral_mass + csv.delta) / csv.charge;
@@ -98,7 +98,7 @@ bool calc_expected_mz(double neutral_mass, const std::string &ptype, const Adduc
   return true;
 }
 
-// Chem.MolFromSmiles : renvoie nullptr en cas d'échec (None en Python)
+// Chem.MolFromSmiles: returns nullptr on failure (None in Python)
 std::unique_ptr<ROMol> mol_from_smiles(const std::string &s) {
   try {
     RDKit::SmilesParserParams ps;
@@ -118,8 +118,8 @@ std::unique_ptr<ROMol> mol_from_inchi(const std::string &s) {
   }
 }
 
-// Réglages du tautomère canonique : par défaut, RDKit efface la stéréo des atomes et des doubles liaisons
-// qui changent d'un tautomère à l'autre (ex. carbone alpha des acides aminés) ; on la garde.
+// Canonical tautomer settings: by default, RDKit erases the stereo of atoms and double bonds
+// that change from one tautomer to another (e.g. alpha carbon of amino acids); we keep it.
 RDKit::MolStandardize::CleanupParameters tautomer_params() {
   RDKit::MolStandardize::CleanupParameters p;
   p.tautomerRemoveSp3Stereo = false;
@@ -127,9 +127,9 @@ RDKit::MolStandardize::CleanupParameters tautomer_params() {
   return p;
 }
 
-// Temps limite de la recherche du tautomère, propre à chaque thread (0 = pas de limite, le cas normal).
-// Utilisé seulement par le mode diagnostic de la re-normalisation (FRAGHUB_RENORM_MAX_SECS) : au-delà,
-// RDKit arrête l'énumération et la molécule est signalée comme trop longue (son résultat n'est pas gardé).
+// Time limit of the tautomer search, per thread (0 = no limit, the normal case).
+// Only used by the diagnostic mode of the re-normalization (FRAGHUB_RENORM_MAX_SECS): beyond it,
+// RDKit stops the enumeration and the molecule is reported as too long (its result is not kept).
 thread_local double tl_deadline = 0.0;
 thread_local bool tl_timed_out = false;
 
@@ -137,8 +137,8 @@ double now_secs() {
   return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
-// Appelé par RDKit pendant l'énumération des tautomères : renvoie false pour l'arrêter. Sans temps limite,
-// renvoie toujours true : l'énumération est exactement la même que sans rappel.
+// Called by RDKit during the tautomer enumeration: returns false to stop it. Without a time limit,
+// always returns true: the enumeration is exactly the same as without a callback.
 class DeadlineCallback : public RDKit::MolStandardize::TautomerEnumeratorCallback {
  public:
   bool operator()(const RDKit::ROMol &, const RDKit::MolStandardize::TautomerEnumeratorResult &) override {
@@ -150,11 +150,11 @@ class DeadlineCallback : public RDKit::MolStandardize::TautomerEnumeratorCallbac
   }
 };
 
-// Outils créés une fois par thread
+// Tools created once per thread
 struct Tools {
   RDKit::MolStandardize::Uncharger uncharger;
   RDKit::MolStandardize::TautomerEnumerator enumerator{tautomer_params()};
-  Tools() { enumerator.setCallback(new DeadlineCallback()); }  // RDKit devient propriétaire du rappel
+  Tools() { enumerator.setCallback(new DeadlineCallback()); }  // RDKit takes ownership of the callback
 };
 Tools &tools() {
   thread_local Tools t;
@@ -167,8 +167,8 @@ void init_rdkit() {
   boost::logging::disable_logs("rdApp.*");
 }
 
-// Descriptors.ExactMolWt(Chem.MolFromInchi(...) ou Chem.MolFromSmiles(...)), utilisé pour recalculer un m/z
-// précurseur manquant (normalizer/missing_precursormz_re_calculation.rs). NaN si la molécule ne se lit pas.
+// Descriptors.ExactMolWt(Chem.MolFromInchi(...) or Chem.MolFromSmiles(...)), used to recompute a missing
+// precursor m/z (normalizer/missing_precursormz_re_calculation.rs). NaN if the molecule cannot be read.
 double exact_mass(rust::Str mol_rs, bool is_inchi) {
   const std::string s(mol_rs.data(), mol_rs.size());
   try {
@@ -188,17 +188,17 @@ MolResult process_single(rust::Str clean_mol_rs, rust::Str ptype_rs, double prec
   const std::string ptype(ptype_rs.data(), ptype_rs.size());
   const AdductParams csv{adduct_known, adduct_mult, adduct_delta, adduct_charge};
   try {
-    // boost::shared_ptr : le composant gardé au dessalage est repris tel que RDKit l'a créé, sans copie
-    // (copier une ROMol ici ne se lie pas sous Windows : RDKit n'y exporte pas ROMol::destroy).
+    // boost::shared_ptr: the component kept by desalting is reused as RDKit created it, without a copy
+    // (copying a ROMol here does not link on Windows: RDKit does not export ROMol::destroy there).
     boost::shared_ptr<ROMol> mol((clean_mol.find("InChI=") != std::string::npos
                                       ? mol_from_inchi(clean_mol)
                                       : mol_from_smiles(clean_mol)).release());
     if (!mol) return r;
 
-    // --- Dessalage : structure à plusieurs composants (sel, contre-ion) ---
-    // Les composants sont séparés par RDKit sur la molécule lue : marche pour un SMILES ("A.B") comme pour
-    // un InChI ("InChI=1S/C20H24N2O2.H2O4S/..."). Avant, la chaîne était coupée au '.' et chaque morceau lu
-    // comme un SMILES : les InChI n'étaient jamais dessalés.
+    // --- Desalting: multi-component structure (salt, counter-ion) ---
+    // The components are split by RDKit on the molecule read: works for a SMILES ("A.B") as well as for
+    // an InChI ("InChI=1S/C20H24N2O2.H2O4S/..."). Previously, the string was cut at '.' and each piece read
+    // as a SMILES: InChIs were never desalted.
     if (has_mz) {
       std::vector<boost::shared_ptr<ROMol>> parts;
       try { parts = RDKit::MolOps::getMolFrags(*mol, true); } catch (...) { parts.clear(); }
@@ -229,12 +229,12 @@ MolResult process_single(rust::Str clean_mol_rs, rust::Str ptype_rs, double prec
               if (matching.size() == 1) {
                 chosen = matching[0];
               } else if (matching.size() > 1) {
-                // le PREMIER fragment ayant le plus d'atomes lourds
+                // the FIRST fragment with the most heavy atoms
                 size_t best = matching[0];
                 for (size_t i : matching) if (fragments[i].n > fragments[best].n) best = i;
                 chosen = best;
               } else {
-                // aucun ne correspond : le plus gros, si les autres sont petits (<= 4 atomes lourds)
+                // none matches: the largest one, if the others are small (<= 4 heavy atoms)
                 std::vector<size_t> order(fragments.size());
                 for (size_t i = 0; i < order.size(); ++i) order[i] = i;
                 std::stable_sort(order.begin(), order.end(),
@@ -249,7 +249,7 @@ MolResult process_single(rust::Str clean_mol_rs, rust::Str ptype_rs, double prec
       }
     }
 
-    // --- Neutralisation de la charge ---
+    // --- Charge neutralization ---
     try {
       if (RDKit::MolOps::getFormalCharge(*mol) != 0) {
         std::unique_ptr<ROMol> neutral(tools().uncharger.uncharge(*mol));
@@ -258,7 +258,7 @@ MolResult process_single(rust::Str clean_mol_rs, rust::Str ptype_rs, double prec
     } catch (...) {
     }
 
-    // --- Identifiants, formule et masses : sur la molécule dessalée et neutralisée (avant le tautomère) ---
+    // --- Identifiers, formula and masses: on the desalted and neutralized molecule (before the tautomer) ---
     std::string inchi;
     try { RDKit::ExtraInchiReturnValues rv; inchi = RDKit::MolToInchi(*mol, rv, ""); r.inchi = rust::String(inchi); r.has_inchi = true; } catch (...) {}
     try { r.inchikey = rust::String(RDKit::MolToInchiKey(*mol, "")); r.has_inchikey = true; } catch (...) {}
@@ -266,7 +266,7 @@ MolResult process_single(rust::Str clean_mol_rs, rust::Str ptype_rs, double prec
     try { r.exactmass = RDKit::Descriptors::calcExactMW(*mol); r.has_exactmass = true; } catch (...) {}
     try { r.averagemass = RDKit::Descriptors::calcAMW(*mol); r.has_averagemass = true; } catch (...) {}
 
-    // --- SMILES normalisé : tautomère canonique (stéréo gardée), seulement s'il garde le même InChI ---
+    // --- Normalized SMILES: canonical tautomer (stereo kept), only if it keeps the same InChI ---
     const ROMol *for_smiles = mol.get();
     std::unique_ptr<ROMol> canon;
     try {
@@ -283,19 +283,19 @@ MolResult process_single(rust::Str clean_mol_rs, rust::Str ptype_rs, double prec
   return r;
 }
 
-// Temps limite (en secondes) des prochains calculs sur ce thread ; 0 = pas de limite
+// Time limit (in seconds) of the next computations on this thread; 0 = no limit
 void set_time_limit(double max_secs) {
   tl_deadline = max_secs > 0.0 ? now_secs() + max_secs : 0.0;
   tl_timed_out = false;
 }
 
-// Version de RDKit (ex. "2026.09.1") : un résultat de la base n'est repris tel quel (cache RDKit) que s'il a été
-// calculé avec cette version.
+// RDKit version (e.g. "2026.09.1"): a database result is reused as-is (RDKit cache) only if it was
+// computed with this version.
 rust::String rdkit_version() { return rust::String(RDKit::rdkitVersion); }
 
-// InChIKey d'une InChI, calculée directement sur le texte (rapide, sans lire la molécule) ; "" si échec.
-// Sert seulement à trouver une ligne de la base pour le cache RDKit : le résultat écrit vient toujours du calcul
-// complet, ou d'une ligne de la base dont l'InChI est exactement celle du spectre.
+// InChIKey of an InChI, computed directly from the text (fast, without reading the molecule); "" on failure.
+// Only used to find a database row for the RDKit cache: the written result always comes from the full
+// computation, or from a database row whose InChI is exactly the spectrum's.
 rust::String inchi_to_inchikey(rust::Str inchi_rs) {
   try {
     return rust::String(RDKit::InchiToInchiKey(std::string(inchi_rs.data(), inchi_rs.size())));
@@ -304,7 +304,7 @@ rust::String inchi_to_inchikey(rust::Str inchi_rs) {
   }
 }
 
-// Vrai si le dernier calcul a été arrêté par le temps limite (et remet l'indicateur à faux)
+// True if the last computation was stopped by the time limit (and resets the flag to false)
 bool take_timed_out() {
   bool t = tl_timed_out;
   tl_timed_out = false;

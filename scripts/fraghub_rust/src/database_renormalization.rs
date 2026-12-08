@@ -1,48 +1,48 @@
 // src/database_renormalization.rs
-//! Re-normalisation de la base interne (datas/internal_databases.parquet) avec EXACTEMENT le traitement
-//! RDKit appliqué aux spectres (rdkit_native::process_single) : lecture, neutralisation, InChI et InChIKey
-//! standard de la molécule neutralisée, SMILES normalisé (tautomère canonique s'il garde le même InChI).
+//! Re-normalization of the internal database (datas/internal_databases.parquet) with EXACTLY the RDKit
+//! processing applied to the spectra (rdkit_native::process_single): reading, neutralization, standard InChI and
+//! InChIKey of the neutralized molecule, normalized SMILES (canonical tautomer if it keeps the same InChI).
 //!
-//! But : que l'InChIKey d'un spectre et celle de la base soient calculées de la même façon, pour que la
-//! même molécule se retrouve (étape PubChem, ontologies), et que les SMILES soient écrits de la même façon.
+//! Goal: the InChIKey of a spectrum and the one of the database are computed the same way, so that the
+//! same molecule is found (PubChem step, ontologies), and SMILES are written the same way.
 //!
-//! Règles :
-//! - colonnes réécrites : INCHI, INCHIKEY, SMILES, FORMULA, EXACTMASS, AVERAGEMASS (celles qui existent) ;
-//!   NAME et ontologies sont recopiés tels quels ;
-//! - la molécule de départ est choisie comme dans le pipeline : l'INCHI s'il existe, sinon le SMILES ;
-//! - pas de dessalage (pas de m/z précurseur dans la base) : comme un spectre sans m/z ;
-//! - une molécule illisible par RDKit garde ses valeurs d'origine ;
-//! - deux lignes peuvent tomber sur la même InChIKey : elles sont comptées ; à la lecture, FragHub garde la
-//!   dernière (même règle que pour les doublons déjà présents) ;
-//! - cache RDKit : la colonne RDKIT_VERSION reçoit la version de RDKit (ex. "2026.09.1") sur chaque ligne dont la
-//!   molécule de départ est une InChI et dont le calcul a tout donné (InChI, InChIKey, SMILES, formule, masses)
-//!   avec cette même InChI ; vide sinon. Un spectre qui a exactement cette InChI reçoit alors les valeurs de la
-//!   ligne au lieu d'être recalculé (rdkit_native::DbCache) : c'est le même calcul sur la même entrée ;
-//! - un fichier sans colonne de structure est recopié octet pour octet ;
-//! - les fichiers sont écrits dans un NOUVEAU dossier : la base d'origine n'est jamais modifiée ;
-//! - chaque fichier est d'abord écrit sous un nom temporaire puis renommé : un fichier présent dans le
-//!   dossier de sortie est complet ;
-//! - chaque molécule calculée est ajoutée à un fichier de reprise (<fichier>.reprise) : après un arrêt
-//!   (Ctrl+C, panne), le lancement suivant reprend à la molécule près ;
-//! - les molécules qui prennent plus d'une minute sont notées dans _molecules_lentes.tsv (durée en s,
-//!   fichier, ligne, molécule) ;
-//! - mode diagnostic (variable d'environnement FRAGHUB_RENORM_MAX_SECS=N) : la recherche du tautomère d'une
-//!   molécule est arrêtée après N secondes ; la molécule est notée dans _molecules_trop_longues.tsv (même
-//!   format), PAS dans le fichier de reprise, et son fichier .parquet n'est donc pas écrit. Un lancement
-//!   suivant avec le temps limite saute les molécules déjà notées ; sans le temps limite, il les calcule
-//!   normalement. Le temps limite ne change jamais un résultat écrit : une molécule est calculée en entier ou
-//!   pas du tout. RDKit ne vérifie le temps qu'entre deux transformations de tautomère : sur les très grands
-//!   systèmes aromatiques, il reste des heures dans une étape qu'on ne peut pas interrompre. Le thread
-//!   principal surveille donc aussi les molécules en cours : au-delà du temps limite, il les note lui-même
-//!   (une seule fois) et leur résultat, s'il arrive un jour, est ignoré. Quand il ne reste que des molécules
-//!   notées en cours, le programme se termine sans les attendre ;
-//! - retrait (FRAGHUB_RENORM_DROP_TOO_LONG=1, avec le temps limite) : les molécules notées trop longues sont
-//!   RETIRÉES de la base de sortie (ligne supprimée) et leur fichier est écrit. À n'utiliser qu'après avoir
-//!   vérifié qu'aucune n'est un produit naturel (COCONUT, LOTUS) : celles-là se calculent sans temps limite ;
-//! - garde (FRAGHUB_RENORM_KEEP_TOO_LONG=1, avec le temps limite) : les molécules notées trop longues GARDENT
-//!   leurs valeurs d'origine, sans marque RDKIT_VERSION (comme une molécule illisible), et leur fichier est
-//!   écrit. Le cache RDKit ne les réutilise donc jamais : un spectre de cette molécule est toujours calculé.
-//!   Incompatible avec le retrait.
+//! Rules:
+//! - rewritten columns: INCHI, INCHIKEY, SMILES, FORMULA, EXACTMASS, AVERAGEMASS (those that exist);
+//!   NAME and ontologies are copied as-is;
+//! - the starting molecule is chosen as in the pipeline: the INCHI if it exists, otherwise the SMILES;
+//! - no desalting (no precursor m/z in the database): like a spectrum without m/z;
+//! - a molecule RDKit cannot read keeps its original values;
+//! - two rows can end up with the same InChIKey: they are counted; when reading, FragHub keeps the
+//!   last one (same rule as for the duplicates already present);
+//! - RDKit cache: the RDKIT_VERSION column gets the RDKit version (e.g. "2026.09.1") on each row whose
+//!   starting molecule is an InChI and whose computation gave everything (InChI, InChIKey, SMILES, formula, masses)
+//!   with that same InChI; empty otherwise. A spectrum that has exactly this InChI then gets the values of the
+//!   row instead of being recomputed (rdkit_native::DbCache): it is the same computation on the same input;
+//! - a file without a structure column is copied byte for byte;
+//! - files are written into a NEW folder: the original database is never modified;
+//! - each file is first written under a temporary name then renamed: a file present in the
+//!   output folder is complete;
+//! - each computed molecule is appended to a checkpoint file (<file>.reprise): after a stop
+//!   (Ctrl+C, crash), the next run resumes at the exact molecule;
+//! - molecules that take more than one minute are recorded in _molecules_lentes.tsv (duration in s,
+//!   file, row, molecule);
+//! - diagnostic mode (environment variable FRAGHUB_RENORM_MAX_SECS=N): the tautomer search of a
+//!   molecule is stopped after N seconds; the molecule is recorded in _molecules_trop_longues.tsv (same
+//!   format), NOT in the checkpoint file, and its .parquet file is therefore not written. A following run
+//!   with the time limit skips the molecules already recorded; without the time limit, it computes them
+//!   normally. The time limit never changes a written result: a molecule is computed entirely or
+//!   not at all. RDKit only checks the time between two tautomer transformations: on very large
+//!   aromatic systems, it stays for hours in a step that cannot be interrupted. The main thread
+//!   therefore also watches the molecules in progress: beyond the time limit, it records them itself
+//!   (only once) and their result, if it ever arrives, is ignored. When only recorded molecules
+//!   remain in progress, the program ends without waiting for them;
+//! - drop (FRAGHUB_RENORM_DROP_TOO_LONG=1, with the time limit): the molecules recorded as too long are
+//!   REMOVED from the output database (row deleted) and their file is written. Only use after having
+//!   checked that none of them is a natural product (COCONUT, LOTUS): those are computed without a time limit;
+//! - keep (FRAGHUB_RENORM_KEEP_TOO_LONG=1, with the time limit): the molecules recorded as too long KEEP
+//!   their original values, without the RDKIT_VERSION mark (like an unreadable molecule), and their file is
+//!   written. The RDKit cache therefore never reuses them: a spectrum of that molecule is always computed.
+//!   Incompatible with drop.
 use polars::prelude::*;
 use pyo3::prelude::*;
 use rayon::prelude::*;
@@ -53,21 +53,21 @@ use std::time::{Duration, Instant};
 
 use crate::globals_vars::INDIGO_SMILES_CORRECTION_PATTERN;
 
-/// Compteurs d'une re-normalisation.
+/// Counters of a re-normalization.
 #[derive(Default, Debug, Clone, Copy, PartialEq)]
 pub struct RenormStats {
     pub rows: usize,
-    /// Lignes avec une structure (INCHI ou SMILES)
+    /// Rows with a structure (INCHI or SMILES)
     pub with_structure: usize,
-    /// InChIKey différente après normalisation
+    /// InChIKey different after normalization
     pub key_changed: usize,
-    /// SMILES différent après normalisation
+    /// SMILES different after normalization
     pub smiles_changed: usize,
-    /// Molécule illisible par RDKit : valeurs d'origine gardées
+    /// Molecule RDKit cannot read: original values kept
     pub failed: usize,
-    /// InChIKey présentes sur plusieurs lignes après normalisation (calculé sur toute la base)
+    /// InChIKeys present on several rows after normalization (computed over the whole database)
     pub duplicate_keys: usize,
-    /// Lignes marquées pour le cache RDKit (colonne RDKIT_VERSION)
+    /// Rows marked for the RDKit cache (RDKIT_VERSION column)
     pub rdkit_marked: usize,
 }
 
@@ -78,7 +78,7 @@ impl RenormStats {
     }
 }
 
-/// Colonne texte d'un tableau, ou None si elle manque ou n'est pas du texte (ex. colonne entièrement vide).
+/// Text column of a table, or None if it is missing or is not text (e.g. entirely empty column).
 fn text_column<'a>(df: &'a DataFrame, name: &str) -> Option<&'a StringChunked> {
     df.column(name).ok().and_then(|s| s.str().ok())
 }
@@ -90,12 +90,12 @@ fn usable(v: Option<&str>) -> Option<&str> {
 const TEXT_COLS: [&str; 4] = ["INCHI", "INCHIKEY", "SMILES", "FORMULA"];
 const MASS_COLS: [&str; 2] = ["EXACTMASS", "AVERAGEMASS"];
 
-/// Résultat RDKit d'une ligne : None = pas de structure ; Some(vide) = molécule illisible (ligne gardée telle
-/// quelle) ; Some(valeurs) = valeurs recalculées.
+/// RDKit result of a row: None = no structure; Some(empty) = unreadable molecule (row kept as
+/// is); Some(values) = recomputed values.
 type RowResult = Option<Vec<(&'static str, String)>>;
 
-/// Molécule de départ de chaque ligne : même choix que rdkit_bridge.rs (InChI d'abord, sinon SMILES sans la
-/// partie « | ... »). None (pour le tableau entier) s'il n'y a ni colonne INCHI ni colonne SMILES.
+/// Starting molecule of each row: same choice as rdkit_bridge.rs (InChI first, otherwise SMILES without the
+/// "| ..." part). None (for the whole table) if there is neither an INCHI nor a SMILES column.
 fn targets_of(df: &DataFrame) -> Option<Vec<Option<String>>> {
     let smiles = text_column(df, "SMILES");
     let inchis = text_column(df, "INCHI");
@@ -111,33 +111,33 @@ fn targets_of(df: &DataFrame) -> Option<Vec<Option<String>>> {
     }).collect())
 }
 
-/// Calcul RDKit d'une molécule (sans InChIKey, la molécule n'a pas été lue correctement : résultat vide).
+/// RDKit computation of one molecule (without InChIKey, the molecule was not read correctly: empty result).
 fn compute_one(target: &str) -> Vec<(&'static str, String)> {
     let out = crate::rdkit_native::process_single(target, "", "");
     if out.iter().any(|(k, _)| *k == "INCHIKEY") { out } else { Vec::new() }
 }
 
-/// Comme `compute_one`, avec un temps limite sur la recherche du tautomère : None si dépassé.
+/// Like `compute_one`, with a time limit on the tautomer search: None if exceeded.
 fn compute_one_limited(target: &str, max_secs: f64) -> Option<Vec<(&'static str, String)>> {
     let out = crate::rdkit_native::process_single_limited(target, "", "", max_secs)?;
     Some(if out.iter().any(|(k, _)| *k == "INCHIKEY") { out } else { Vec::new() })
 }
 
-/// Réglages d'une re-normalisation (par défaut : calcul normal, sans temps limite).
+/// Settings of a re-normalization (default: normal computation, without time limit).
 #[derive(Default, Debug, Clone, Copy, PartialEq)]
 pub struct RenormOptions {
-    /// Mode diagnostic : temps limite (s) de la recherche du tautomère ; None = pas de limite (cas normal)
+    /// Diagnostic mode: time limit (s) of the tautomer search; None = no limit (normal case)
     pub max_secs: Option<f64>,
-    /// Avec le temps limite : les molécules notées trop longues sont retirées de la sortie au lieu de
-    /// bloquer l'écriture de leur fichier
+    /// With the time limit: the molecules recorded as too long are removed from the output instead of
+    /// blocking the writing of their file
     pub drop_too_long: bool,
-    /// Avec le temps limite : les molécules notées trop longues gardent leurs valeurs d'origine (sans marque
-    /// RDKIT_VERSION) au lieu de bloquer l'écriture de leur fichier
+    /// With the time limit: the molecules recorded as too long keep their original values (without the
+    /// RDKIT_VERSION mark) instead of blocking the writing of their file
     pub keep_too_long: bool,
 }
 
 impl RenormOptions {
-    /// Réglages lus dans l'environnement : FRAGHUB_RENORM_MAX_SECS=N, FRAGHUB_RENORM_DROP_TOO_LONG=1 et
+    /// Settings read from the environment: FRAGHUB_RENORM_MAX_SECS=N, FRAGHUB_RENORM_DROP_TOO_LONG=1 and
     /// FRAGHUB_RENORM_KEEP_TOO_LONG=1.
     pub fn from_env() -> Self {
         let max_secs = std::env::var("FRAGHUB_RENORM_MAX_SECS").ok().and_then(|v| v.trim().parse::<f64>().ok()).filter(|&s| s > 0.0);
@@ -149,18 +149,18 @@ impl RenormOptions {
         }
     }
 
-    /// Une molécule notée trop longue ne retient plus l'écriture de son fichier (retrait ou garde)
+    /// A molecule recorded as too long no longer holds back the writing of its file (drop or keep)
     fn releases_too_long(&self) -> bool { self.drop_too_long || self.keep_too_long }
 
-    /// Sort des molécules notées trop longues, pour les messages
+    /// Fate of the molecules recorded as too long, for the messages
     fn too_long_fate(&self) -> &'static str {
-        if self.drop_too_long { "retirées de la sortie" }
-        else if self.keep_too_long { "gardées avec leurs valeurs d'origine, sans marque RDKIT_VERSION" }
-        else { "non écrites" }
+        if self.drop_too_long { "removed from the output" }
+        else if self.keep_too_long { "kept with their original values, without the RDKIT_VERSION mark" }
+        else { "not written" }
     }
 }
 
-/// Molécules déjà notées trop longues : (fichier, ligne).
+/// Molecules already recorded as too long: (file, row).
 fn read_too_long(path: &Path) -> std::collections::HashSet<(String, usize)> {
     fs::read_to_string(path).unwrap_or_default().lines().filter_map(|l| {
         let mut f = l.split('\t');
@@ -171,7 +171,7 @@ fn read_too_long(path: &Path) -> std::collections::HashSet<(String, usize)> {
     }).collect()
 }
 
-/// Ligne utilisable par le cache RDKit : molécule de départ = InChI, et calcul complet qui redonne cette InChI.
+/// Row usable by the RDKit cache: starting molecule = InChI, and full computation that gives back this InChI.
 fn cache_ready(target: Option<&str>, result: &RowResult) -> bool {
     let (Some(t), Some(v)) = (target, result) else { return false };
     t.starts_with("InChI=")
@@ -179,7 +179,7 @@ fn cache_ready(target: Option<&str>, result: &RowResult) -> bool {
         && v.iter().any(|x| x.0 == "INCHI" && x.1 == t)
 }
 
-/// Applique les résultats au tableau : colonnes réécrites, marque RDKIT_VERSION (`version`) et compteurs.
+/// Applies the results to the table: rewritten columns, RDKIT_VERSION mark (`version`) and counters.
 fn apply_results(df: &DataFrame, results: &[RowResult], targets: &[Option<String>], version: &str) -> PolarsResult<(DataFrame, RenormStats)> {
     let n = df.height();
     let keys = text_column(df, "INCHIKEY");
@@ -230,7 +230,7 @@ fn apply_results(df: &DataFrame, results: &[RowResult], targets: &[Option<String
     Ok((out, stats))
 }
 
-/// Re-normalise un tableau en une fois (utilisé par les tests). None si le tableau n'a pas de structure.
+/// Re-normalizes a table in one go (used by the tests). None if the table has no structure.
 pub fn renormalize_frame(df: &DataFrame) -> PolarsResult<Option<(DataFrame, RenormStats)>> {
     let Some(targets) = targets_of(df) else { return Ok(None) };
     let results: Vec<RowResult> = targets.par_iter().map(|t| t.as_deref().map(compute_one)).collect();
@@ -238,9 +238,9 @@ pub fn renormalize_frame(df: &DataFrame) -> PolarsResult<Option<(DataFrame, Reno
 }
 
 // ------------------------------------------------------------------------------------------------
-// Fichier de reprise : chaque molécule calculée y est ajoutée (une ligne JSON) ; un arrêt (Ctrl+C,
-// panne, redémarrage) ne perd donc rien : au lancement suivant, les molécules déjà présentes ne sont pas
-// recalculées. Le fichier est supprimé quand le fichier .parquet correspondant est écrit.
+// Checkpoint file: each computed molecule is appended to it (one JSON line); a stop (Ctrl+C,
+// crash, restart) therefore loses nothing: at the next run, the molecules already present are not
+// recomputed. The file is deleted when the corresponding .parquet file is written.
 // ------------------------------------------------------------------------------------------------
 
 const OUTPUT_KEYS: [&str; 6] = ["INCHI", "INCHIKEY", "SMILES", "FORMULA", "EXACTMASS", "AVERAGEMASS"];
@@ -254,7 +254,7 @@ fn checkpoint_line(row: usize, out: &[(&'static str, String)]) -> String {
     format!("{}\n", serde_json::json!({"i": row, "r": pairs}))
 }
 
-/// Lit un fichier de reprise ; une dernière ligne coupée (arrêt brutal) est ignorée.
+/// Reads a checkpoint file; a truncated last line (abrupt stop) is ignored.
 fn read_checkpoint(path: &Path, results: &mut [RowResult]) -> usize {
     let Ok(text) = fs::read_to_string(path) else { return 0 };
     let mut n = 0;
@@ -275,33 +275,33 @@ fn read_checkpoint(path: &Path, results: &mut [RowResult]) -> usize {
     n
 }
 
-/// Avancement envoyé à l'affichage.
+/// Progress sent to the display.
 pub struct Progress {
     pub done: usize,
     pub total: usize,
     pub files_done: usize,
     pub files_total: usize,
-    /// Molécules en cours depuis plus d'une minute : (secondes, fichier, molécule)
+    /// Molecules in progress for more than one minute: (seconds, file, molecule)
     pub slow: Vec<(f64, String, String)>,
 }
 
-/// Seuil au-delà duquel une molécule est signalée comme lente (affichage et _molecules_lentes.tsv).
+/// Threshold beyond which a molecule is reported as slow (display and _molecules_lentes.tsv).
 const SLOW_SECS: f64 = 60.0;
 
-/// Au-delà de ce nombre d'atomes lourds (tous les atomes sauf H), une molécule est gardée pour la fin :
-/// le tautomère des très grosses molécules (porphyrines en chaîne, nanographènes, foldamères de plus de
-/// 200 atomes...) peut prendre des heures, et douze d'entre elles occupaient tous les cœurs pendant que le
-/// reste de la base attendait. Réglable par la variable d'environnement FRAGHUB_RENORM_BIG_ATOMS.
-/// Ne change que l'ORDRE du calcul : le résultat de chaque molécule est le même.
+/// Beyond this number of heavy atoms (all atoms except H), a molecule is kept for the end:
+/// the tautomer of very big molecules (porphyrin chains, nanographenes, foldamers of more than
+/// 200 atoms...) can take hours, and twelve of them kept all the cores busy while the
+/// rest of the database waited. Can be set with the FRAGHUB_RENORM_BIG_ATOMS environment variable.
+/// Only changes the ORDER of the computation: the result of each molecule is the same.
 const BIG_ATOMS_DEFAULT: usize = 100;
 
 fn big_atoms_threshold() -> usize {
     std::env::var("FRAGHUB_RENORM_BIG_ATOMS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(BIG_ATOMS_DEFAULT)
 }
 
-/// Nombre d'atomes lourds d'une molécule, lu dans la formule de l'InChI ("InChI=1S/C216H184N16O8/..." -> 240 ;
-/// "C10H12.2ClH" -> 10 + 2). Pour un SMILES : nombre de symboles d'atomes autres que H (estimation suffisante
-/// pour trier).
+/// Number of heavy atoms of a molecule, read from the InChI formula ("InChI=1S/C216H184N16O8/..." -> 240;
+/// "C10H12.2ClH" -> 10 + 2). For a SMILES: number of atom symbols other than H (estimate good enough
+/// for sorting).
 fn heavy_atoms(target: &str) -> usize {
     if let Some(rest) = target.strip_prefix("InChI=") {
         let formula = rest.split('/').nth(1).unwrap_or("");
@@ -327,11 +327,11 @@ fn heavy_atoms(target: &str) -> usize {
             n * mult
         }).sum();
     }
-    // SMILES : majuscules (C, N, O, Cl, Br...) et atomes aromatiques (c, n, o, s, p, b), sauf H
+    // SMILES: uppercase letters (C, N, O, Cl, Br...) and aromatic atoms (c, n, o, s, p, b), except H
     let b = target.as_bytes();
     let mut n = 0;
     for (i, &c) in b.iter().enumerate() {
-        let prev_upper = i > 0 && (b[i - 1] == b'C' || b[i - 1] == b'B'); // "Cl", "Br" : une seule unité
+        let prev_upper = i > 0 && (b[i - 1] == b'C' || b[i - 1] == b'B'); // "Cl", "Br": a single unit
         match c {
             b'A'..=b'Z' if c != b'H' => n += 1,
             b'c' | b'n' | b'o' | b's' | b'p' | b'b' if !prev_upper => n += 1,
@@ -351,44 +351,44 @@ struct Part {
     remaining: AtomicUsize,
     writer: std::sync::Mutex<Option<std::io::BufWriter<fs::File>>>,
     written: AtomicBool,
-    /// Lignes notées trop longues (mode diagnostic) : jamais calculées ; retirées de la sortie en mode retrait
+    /// Rows recorded as too long (diagnostic mode): never computed; removed from the output in drop mode
     too_long_rows: std::sync::Mutex<std::collections::BTreeSet<usize>>,
 }
 
-/// Molécule en cours sur un thread de calcul.
+/// Molecule in progress on a computation thread.
 #[derive(Clone, Copy)]
 struct Running {
     start: Instant,
     part: usize,
     row: usize,
-    /// Déjà notée trop longue par le thread principal : son résultat sera ignoré
+    /// Already recorded as too long by the main thread: its result will be ignored
     noted: bool,
 }
 
-/// Données partagées entre le thread principal et le thread de calcul.
+/// Data shared between the main thread and the computation thread.
 struct Shared {
     parts: Vec<Part>,
-    /// (fichier, ligne) dans l'ordre de calcul
+    /// (file, row) in computation order
     queue: Vec<(usize, usize)>,
     next: AtomicUsize,
     done: AtomicUsize,
     cancel: AtomicBool,
-    /// Threads qui ont pris (ou sont en train de prendre) une molécule et ne l'ont pas finie
+    /// Threads that have taken (or are taking) a molecule and have not finished it
     active: AtomicUsize,
-    /// Molécule en cours sur chaque thread
+    /// Molecule in progress on each thread
     running: std::sync::Mutex<Vec<Option<Running>>>,
     slow_log: std::sync::Mutex<fs::File>,
-    /// Mode diagnostic : réglages et fichier des molécules trop longues
+    /// Diagnostic mode: settings and file of the too-long molecules
     opts: RenormOptions,
     too_long_log: std::sync::Mutex<Option<fs::File>>,
     too_long: AtomicUsize,
 }
 
 impl Shared {
-    /// Note une molécule trop longue (une ligne dans _molecules_trop_longues.tsv) : elle compte comme
-    /// traitée, sans résultat ni ligne de reprise ; en mode retrait, elle ne retient plus l'écriture de
-    /// son fichier. Appelé une seule fois par molécule, par le thread de calcul (RDKit arrêté par le temps
-    /// limite) ou par le thread principal (RDKit qui ne s'arrête pas).
+    /// Records a too-long molecule (one line in _molecules_trop_longues.tsv): it counts as
+    /// processed, without a result or a checkpoint line; in drop mode, it no longer holds back the writing of
+    /// its file. Called only once per molecule, by the computation thread (RDKit stopped by the time
+    /// limit) or by the main thread (RDKit that does not stop).
     fn note_too_long(&self, secs: f64, p: usize, row: usize) {
         use std::io::Write;
         let part = &self.parts[p];
@@ -402,9 +402,9 @@ impl Shared {
         self.done.fetch_add(1, Ordering::Relaxed);
     }
 
-    /// Thread principal : note les molécules en cours depuis plus que le temps limite (RDKit ne les arrêtera
-    /// peut-être jamais). Renvoie vrai s'il ne reste plus rien à attendre : file vide et toutes les molécules
-    /// encore en cours notées.
+    /// Main thread: records the molecules in progress for longer than the time limit (RDKit may never
+    /// stop them). Returns true if nothing is left to wait for: empty queue and all the molecules
+    /// still in progress recorded.
     fn watch_running(&self, now: Instant) -> bool {
         let mut running = self.running.lock().unwrap();
         if let Some(limit) = self.opts.max_secs {
@@ -419,8 +419,8 @@ impl Shared {
         self.next.load(Ordering::Relaxed) >= self.queue.len() && self.active.load(Ordering::Relaxed) == noted
     }
 
-    /// Thread de calcul : fin d'une molécule. `out` : None si RDKit a été arrêté par le temps limite.
-    /// Le résultat d'une molécule déjà notée par le thread principal est ignoré.
+    /// Computation thread: end of a molecule. `out`: None if RDKit was stopped by the time limit.
+    /// The result of a molecule already recorded by the main thread is ignored.
     fn finish(&self, slot: usize, p: usize, row: usize, out: Option<Vec<(&'static str, String)>>, secs: f64) {
         use std::io::Write;
         let noted = {
@@ -445,16 +445,16 @@ impl Shared {
     }
 }
 
-/// Re-normalise tous les fichiers *.parquet de `input_dir` dans `output_dir` (mêmes noms de fichiers).
+/// Re-normalizes all the *.parquet files of `input_dir` into `output_dir` (same file names).
 ///
-/// Une seule file d'attente pour toute la base : les fichiers sont pris dans l'ordre, et dans chaque fichier
-/// les molécules les plus longues d'abord ; un thread libre prend toujours la molécule suivante, même si elle
-/// est dans le fichier d'après (plus de cœurs inoccupés pendant les dernières molécules d'un fichier).
-/// Un fichier est écrit dès que toutes ses molécules sont calculées.
+/// A single queue for the whole database: files are taken in order, and within each file
+/// the longest molecules first; a free thread always takes the next molecule, even if it
+/// is in the following file (no more idle cores during the last molecules of a file).
+/// A file is written as soon as all its molecules are computed.
 ///
-/// `progress` est appelé toutes les 0,5 s ; s'il renvoie false, le calcul s'arrête (ce qui est calculé est
-/// gardé dans les fichiers de reprise). `only` : noms des fichiers à traiter (None = tous).
-/// `opts` : temps limite et retrait des molécules trop longues (voir RenormOptions).
+/// `progress` is called every 0.5 s; if it returns false, the computation stops (what is computed is
+/// kept in the checkpoint files). `only`: names of the files to process (None = all).
+/// `opts`: time limit and dropping of too-long molecules (see RenormOptions).
 pub fn renormalize_database(
     input_dir: &Path,
     output_dir: &Path,
@@ -464,9 +464,9 @@ pub fn renormalize_database(
     progress: &dyn Fn(&Progress) -> bool,
 ) -> Result<RenormStats, String> {
     use std::io::Write;
-    if input_dir == output_dir { return Err("le dossier de sortie doit être différent du dossier d'entrée".into()); }
+    if input_dir == output_dir { return Err("the output folder must be different from the input folder".into()); }
     if opts.drop_too_long && opts.keep_too_long {
-        return Err("FRAGHUB_RENORM_DROP_TOO_LONG et FRAGHUB_RENORM_KEEP_TOO_LONG : choisir l'un ou l'autre".into());
+        return Err("FRAGHUB_RENORM_DROP_TOO_LONG and FRAGHUB_RENORM_KEEP_TOO_LONG: choose one or the other".into());
     }
     fs::create_dir_all(output_dir).map_err(|e| e.to_string())?;
     let mut paths: Vec<_> = fs::read_dir(input_dir).map_err(|e| e.to_string())?
@@ -475,19 +475,19 @@ pub fn renormalize_database(
         .filter(|p| only.map_or(true, |o| o.iter().any(|n| Some(n.as_str()) == p.file_name().and_then(|f| f.to_str()))))
         .collect();
     paths.sort();
-    if paths.is_empty() { return Err(format!("aucun fichier .parquet dans {}", input_dir.display())); }
+    if paths.is_empty() { return Err(format!("no .parquet file in {}", input_dir.display())); }
     let files_total = paths.len();
     let t0 = Instant::now();
     let mut total = RenormStats::default();
 
-    // --- Préparation : fichiers déjà faits ignorés, fichiers sans structure recopiés, reprises relues ---
+    // --- Preparation: files already done ignored, files without structure copied, checkpoints read back ---
     let mut parts: Vec<Part> = Vec::new();
     let mut files_done = 0;
     for path in &paths {
         let name = path.file_name().unwrap().to_string_lossy().to_string();
         let dest = output_dir.join(&name);
         if dest.exists() {
-            log(&format!("{name} : déjà traité, ignoré"));
+            log(&format!("{name}: already processed, skipped"));
             files_done += 1;
             continue;
         }
@@ -497,7 +497,7 @@ pub fn renormalize_database(
             let tmp = output_dir.join(format!("{name}.en_cours"));
             fs::copy(path, &tmp).map_err(|e| e.to_string())?;
             fs::rename(&tmp, &dest).map_err(|e| e.to_string())?;
-            log(&format!("{name} : pas de structure, recopié tel quel ({} lignes)", df.height()));
+            log(&format!("{name}: no structure, copied as-is ({} rows)", df.height()));
             total.rows += df.height();
             files_done += 1;
             continue;
@@ -508,7 +508,7 @@ pub fn renormalize_database(
         let resumed = read_checkpoint(&checkpoint, &mut results);
         let remaining = (0..targets.len()).filter(|&i| targets[i].is_some() && results[i].is_none()).count();
         if resumed > 0 {
-            log(&format!("{name} : reprise, {resumed} molécules déjà calculées, {remaining} à faire"));
+            log(&format!("{name}: resuming, {resumed} molecules already computed, {remaining} to do"));
         }
         let writer = fs::OpenOptions::new().create(true).append(true).open(&checkpoint)
             .map(|f| std::io::BufWriter::with_capacity(1 << 16, f)).map_err(|e| e.to_string())?;
@@ -522,15 +522,15 @@ pub fn renormalize_database(
         });
     }
 
-    // --- File d'attente : d'abord toutes les molécules ordinaires (fichiers dans l'ordre, les plus longues
-    //     d'abord dans chaque fichier), puis les très grosses molécules de toute la base, de la plus petite à la
-    //     plus grosse (les fichiers qui en ont peu sont écrits plus tôt) ---
+    // --- Queue: first all the ordinary molecules (files in order, the longest first
+    //     within each file), then the very big molecules of the whole database, from the smallest to the
+    //     biggest (files that have few of them are written earlier) ---
     let big = big_atoms_threshold();
     let limit = opts.max_secs;
     let too_long_path = output_dir.join("_molecules_trop_longues.tsv");
     let already_too_long = if limit.is_some() { read_too_long(&too_long_path) } else { Default::default() };
     if let Some(s) = limit {
-        log(&format!("Mode diagnostic : recherche du tautomère arrêtée après {s:.0} s ; molécules trop longues notées dans {} ({})",
+        log(&format!("Diagnostic mode: tautomer search stopped after {s:.0} s; too-long molecules recorded in {} ({})",
             too_long_path.display(), opts.too_long_fate()));
     }
     let mut skipped = 0usize;
@@ -543,7 +543,7 @@ pub fn renormalize_database(
             if already_too_long.contains(&(part.name.clone(), i)) {
                 skipped += 1;
                 part.too_long_rows.lock().unwrap().insert(i);
-                // En mode retrait ou garde, une molécule déjà notée ne retient plus l'écriture du fichier
+                // In drop or keep mode, a molecule already recorded no longer holds back the writing of the file
                 if opts.releases_too_long() { part.remaining.fetch_sub(1, Ordering::Relaxed); }
                 continue;
             }
@@ -554,18 +554,18 @@ pub fn renormalize_database(
         queue.extend(rows.into_iter().map(|r| (p, r)));
     }
     if skipped > 0 {
-        log(&format!("{skipped} molécules déjà notées trop longues : {}", if opts.releases_too_long() { opts.too_long_fate() }
-            else { "sautées (relancer sans FRAGHUB_RENORM_MAX_SECS pour les calculer)" }));
+        log(&format!("{skipped} molecules already recorded as too long: {}", if opts.releases_too_long() { opts.too_long_fate() }
+            else { "skipped (run again without FRAGHUB_RENORM_MAX_SECS to compute them)" }));
     }
     if !big_queue.is_empty() {
-        log(&format!("{} très grosses molécules (plus de {big} atomes lourds) gardées pour la fin", big_queue.len()));
+        log(&format!("{} very big molecules (more than {big} heavy atoms) kept for the end", big_queue.len()));
     }
     big_queue.sort();
     queue.extend(big_queue.into_iter().map(|(_, p, r)| (p, r)));
     let todo = queue.len();
     let workers = rayon::current_num_threads().max(1);
-    // État partagé avec le thread de calcul. Ce thread n'est pas attendu à l'arrêt (Ctrl+C) : une molécule
-    // géante en cours peut durer des heures ; on enregistre ce qui est calculé et on rend la main tout de suite.
+    // State shared with the computation thread. This thread is not waited for on stop (Ctrl+C): a giant
+    // molecule in progress can take hours; what is computed is saved and control is returned right away.
     let shared = std::sync::Arc::new(Shared {
         parts, queue,
         next: AtomicUsize::new(0),
@@ -584,7 +584,7 @@ pub fn renormalize_database(
     let parts = &shared.parts;
     let rdkit_version = crate::rdkit_native::rdkit_version();
 
-    // Écrit un fichier terminé (sur le thread principal)
+    // Writes a finished file (on the main thread)
     let write_part = |part: &Part, total: &mut RenormStats| -> Result<(), String> {
         if let Some(mut w) = part.writer.lock().unwrap().take() { let _ = w.flush(); }
         let t = Instant::now();
@@ -592,15 +592,15 @@ pub fn renormalize_database(
         let df = ParquetReader::new(&mut file).finish().map_err(|e| e.to_string())?;
         let results = std::mem::take(&mut *part.results.lock().unwrap());
         let (mut out, mut st) = apply_results(&df, &results, &part.targets, &rdkit_version).map_err(|e| e.to_string())?;
-        // Mode retrait : les lignes notées trop longues sont supprimées de la sortie. Mode garde : elles n'ont
-        // pas de résultat, apply_results leur laisse donc leurs valeurs d'origine, sans marque RDKIT_VERSION.
+        // Drop mode: the rows recorded as too long are removed from the output. Keep mode: they have
+        // no result, so apply_results leaves them their original values, without the RDKIT_VERSION mark.
         let too_long_rows = part.too_long_rows.lock().unwrap().clone();
         let dropped = if opts.drop_too_long { too_long_rows.clone() } else { Default::default() };
         let kept = if opts.keep_too_long { too_long_rows.len() } else { 0 };
         if !dropped.is_empty() {
             let keep: BooleanChunked = (0..out.height()).map(|i| !dropped.contains(&i)).collect();
             out = out.filter(&keep).map_err(|e| e.to_string())?;
-            st.rows -= dropped.len();   // with_structure ne compte que les lignes calculées : rien à retirer
+            st.rows -= dropped.len();   // with_structure only counts computed rows: nothing to remove
         }
         let tmp = output_dir.join(format!("{}.en_cours", part.name));
         let f = fs::File::create(&tmp).map_err(|e| e.to_string())?;
@@ -608,10 +608,10 @@ pub fn renormalize_database(
         fs::rename(&tmp, &part.dest).map_err(|e| e.to_string())?;
         let _ = fs::remove_file(&part.checkpoint);
         part.written.store(true, Ordering::Relaxed);
-        log(&format!("{} : écrit - {} lignes, {} avec structure, {} InChIKey modifiées, {} SMILES modifiés, {} illisibles (gardées), {} prêtes pour le cache RDKit{} ({:.0} s d'écriture)",
+        log(&format!("{}: written - {} rows, {} with structure, {} InChIKey changed, {} SMILES changed, {} unreadable (kept), {} ready for the RDKit cache{} ({:.0} s of writing)",
             part.name, st.rows, st.with_structure, st.key_changed, st.smiles_changed, st.failed, st.rdkit_marked,
-            if !dropped.is_empty() { format!(", {} trop longues retirées", dropped.len()) }
-            else if kept > 0 { format!(", {kept} trop longues gardées telles quelles") } else { String::new() },
+            if !dropped.is_empty() { format!(", {} too long removed", dropped.len()) }
+            else if kept > 0 { format!(", {kept} too long kept as-is") } else { String::new() },
             t.elapsed().as_secs_f64()));
         total.add(&st);
         Ok(())
@@ -625,8 +625,8 @@ pub fn renormalize_database(
             (0..workers).into_par_iter().for_each(|_| {
                 let slot = rayon::current_thread_index().unwrap_or(workers);
                 while !sh.cancel.load(Ordering::Relaxed) {
-                    // « actif » avant de prendre la molécule : le thread principal ne peut pas croire la file
-                    // finie pendant qu'un thread prend sa dernière molécule
+                    // "active" before taking the molecule: the main thread cannot believe the queue
+                    // finished while a thread is taking its last molecule
                     sh.active.fetch_add(1, Ordering::Relaxed);
                     let k = sh.next.fetch_add(1, Ordering::Relaxed);
                     let Some(&(p, row)) = sh.queue.get(k) else { sh.active.fetch_sub(1, Ordering::Relaxed); break };
@@ -642,8 +642,8 @@ pub fn renormalize_database(
             });
         })
     };
-    // Thread principal : écrit les fichiers terminés, affiche l'avancement, note les molécules qui dépassent le
-    // temps limite, gère l'arrêt
+    // Main thread: writes the finished files, shows the progress, records the molecules that exceed the
+    // time limit, handles the stop
     let mut abandoned = false;
     loop {
         let finished = worker.is_finished();
@@ -652,7 +652,7 @@ pub fn renormalize_database(
             if !part.written.load(Ordering::Relaxed) && part.remaining.load(Ordering::Relaxed) == 0 && error.is_none() {
                 if let Err(e) = write_part(part, &mut total) { error = Some(e); shared.cancel.store(true, Ordering::Relaxed); }
             }
-            // Le fichier de reprise est vidé sur le disque régulièrement
+            // The checkpoint file is flushed to disk regularly
             if let Some(w) = part.writer.lock().unwrap().as_mut() { let _ = w.flush(); }
         }
         let slow: Vec<(f64, String, String)> = shared.running.lock().unwrap().iter().flatten()
@@ -662,16 +662,16 @@ pub fn renormalize_database(
         let written = files_done + parts.iter().filter(|p| p.written.load(Ordering::Relaxed)).count();
         let info = Progress { done: shared.done.load(Ordering::Relaxed), total: todo, files_done: written, files_total, slow };
         if !progress(&info) {
-            // Arrêt demandé : on n'attend pas les molécules en cours (le thread de calcul s'arrêtera de lui-même
-            // après elles, ou avec la fin du programme) ; tout ce qui est calculé est dans les fichiers de reprise.
+            // Stop requested: the molecules in progress are not waited for (the computation thread will stop by itself
+            // after them, or with the end of the program); everything computed is in the checkpoint files.
             stopped = true;
             shared.cancel.store(true, Ordering::Relaxed);
             break;
         }
         if finished || error.is_some() { break; }
         if nothing_left {
-            // Il ne reste que des molécules notées trop longues, que RDKit ne lâchera peut-être jamais : on
-            // n'attend pas ces threads (ils s'arrêteront avec le programme), leur résultat serait ignoré
+            // Only molecules recorded as too long remain, which RDKit may never release: these
+            // threads are not waited for (they will stop with the program), their result would be ignored
             abandoned = true;
             break;
         }
@@ -681,7 +681,7 @@ pub fn renormalize_database(
         if let Err(panic) = worker.join() { std::panic::resume_unwind(panic); }
     }
     if !stopped && error.is_none() {
-        // Fichiers terminés pendant le dernier tour de boucle
+        // Files finished during the last loop iteration
         for part in parts {
             if !part.written.load(Ordering::Relaxed) && part.remaining.load(Ordering::Relaxed) == 0 {
                 if let Err(e) = write_part(part, &mut total) { error = Some(e); break; }
@@ -689,23 +689,23 @@ pub fn renormalize_database(
         }
     }
     for part in parts {
-        // Arrêt : on vide le fichier de reprise sans le fermer (le thread de calcul peut encore y écrire)
+        // Stop: the checkpoint file is flushed without being closed (the computation thread may still write to it)
         if let Some(w) = part.writer.lock().unwrap().as_mut() { let _ = w.flush(); }
     }
     if let Some(e) = error { return Err(e); }
-    if stopped { return Err("interrompu".into()); }
+    if stopped { return Err("interrupted".into()); }
     let too_long = shared.too_long.load(Ordering::Relaxed);
     if too_long + skipped > 0 {
         let left = parts.iter().filter(|p| !p.written.load(Ordering::Relaxed)).count();
         let still = shared.running.lock().unwrap().iter().flatten().filter(|r| r.noted).count();
-        log(&format!("Mode diagnostic : {too_long} molécules trop longues cette fois ({still} encore en calcul, abandonnées), {skipped} déjà notées ; {} (voir {})",
-            if opts.drop_too_long { format!("{} lignes retirées de la sortie", too_long + skipped) }
-            else if opts.keep_too_long { format!("{} lignes gardées avec leurs valeurs d'origine", too_long + skipped) }
-            else { format!("{left} fichiers non écrits") },
+        log(&format!("Diagnostic mode: {too_long} too-long molecules this time ({still} still computing, abandoned), {skipped} already recorded; {} (see {})",
+            if opts.drop_too_long { format!("{} rows removed from the output", too_long + skipped) }
+            else if opts.keep_too_long { format!("{} rows kept with their original values", too_long + skipped) }
+            else { format!("{left} files not written") },
             too_long_path.display()));
     }
 
-    // InChIKey en double après normalisation (sur toute la base)
+    // Duplicate InChIKeys after normalization (over the whole database)
     let mut seen = std::collections::HashMap::<String, usize>::new();
     for path in &paths {
         let dest = output_dir.join(path.file_name().unwrap());
@@ -718,16 +718,16 @@ pub fn renormalize_database(
         }
     }
     total.duplicate_keys = seen.values().filter(|&&c| c > 1).count();
-    log(&format!("TOTAL : {} lignes, {} avec structure, {} InChIKey modifiées, {} SMILES modifiés, {} illisibles (gardées), {} InChIKey présentes plusieurs fois, {} lignes prêtes pour le cache RDKit {} - {:.0} min",
+    log(&format!("TOTAL: {} rows, {} with structure, {} InChIKey changed, {} SMILES changed, {} unreadable (kept), {} InChIKey present several times, {} rows ready for the RDKit cache {} - {:.0} min",
         total.rows, total.with_structure, total.key_changed, total.smiles_changed, total.failed, total.duplicate_keys, total.rdkit_marked, rdkit_version, t0.elapsed().as_secs_f64() / 60.0));
     Ok(total)
 }
 
-/// Appel depuis Python : `fraghub_rust.renormalize_internal_database(dossier_entree, dossier_sortie)`.
-/// `only` : liste de noms de fichiers à traiter (par défaut, tous).
-/// `prefix` : texte ajouté devant chaque ligne ; s'il n'est pas vide (plusieurs processus dans la même
-/// console), la progression est écrite sur une nouvelle ligne toutes les minutes au lieu d'une ligne
-/// qui se met à jour.
+/// Call from Python: `fraghub_rust.renormalize_internal_database(input_dir, output_dir)`.
+/// `only`: list of file names to process (default: all).
+/// `prefix`: text added in front of each line; if it is not empty (several processes in the same
+/// console), the progress is written on a new line every minute instead of a line
+/// that updates itself.
 #[pyfunction]
 #[pyo3(signature = (input_dir, output_dir, only=None, prefix=String::new()))]
 pub fn renormalize_internal_database(py: Python, input_dir: &str, output_dir: &str, only: Option<Vec<String>>, prefix: String) -> PyResult<(usize, usize, usize, usize, usize, usize, usize)> {
@@ -743,16 +743,16 @@ pub fn renormalize_internal_database(py: Python, input_dir: &str, output_dir: &s
         only.as_deref(),
         RenormOptions::from_env(),
         &|m| println!("\r{prefix}{m}{}", " ".repeat(30)),
-        // Progression, molécules lentes, et Ctrl+C vérifié toutes les 0,5 s (Python reprend la main un instant)
+        // Progress, slow molecules, and Ctrl+C checked every 0.5 s (Python takes control back for a moment)
         &|p: &Progress| {
             let minutes = t0.elapsed().as_secs_f64() / 60.0;
             let rate = if minutes > 0.0 { p.done as f64 / minutes } else { 0.0 };
             let left = if rate > 0.0 { (p.total - p.done) as f64 / rate } else { f64::NAN };
-            let mut text = format!("{prefix}{}/{} fichiers écrits, {}/{} molécules, {rate:.0} molécules/min, reste ~{left:.0} min ({minutes:.0} min écoulées)",
+            let mut text = format!("{prefix}{}/{} files written, {}/{} molecules, {rate:.0} molecules/min, ~{left:.0} min left ({minutes:.0} min elapsed)",
                 p.files_done, p.files_total, p.done, p.total);
             if !p.slow.is_empty() {
                 let longest = p.slow.iter().map(|s| s.0).fold(0.0, f64::max);
-                text.push_str(&format!(", {} molécule(s) longue(s) en cours (la plus longue depuis {:.0} min)", p.slow.len(), longest / 60.0));
+                text.push_str(&format!(", {} long molecule(s) in progress (the longest for {:.0} min)", p.slow.len(), longest / 60.0));
             }
             if one_line {
                 print!("\r{text}   ");
@@ -760,13 +760,13 @@ pub fn renormalize_internal_database(py: Python, input_dir: &str, output_dir: &s
                 let mut last = last_line.lock().unwrap();
                 if last.elapsed() >= Duration::from_secs(60) { println!("{text}"); *last = Instant::now(); }
             }
-            // Toutes les 10 minutes : détail des molécules longues en cours
+            // Every 10 minutes: details of the long molecules in progress
             let mut ls = last_slow.lock().unwrap();
             if !p.slow.is_empty() && ls.elapsed() >= Duration::from_secs(600) {
                 println!();
                 for (secs, file, mol) in &p.slow {
                     let short: String = mol.chars().take(100).collect();
-                    println!("{prefix}  en cours depuis {:.0} min ({file}) : {short}{}", secs / 60.0, if mol.chars().count() > 100 { "..." } else { "" });
+                    println!("{prefix}  in progress for {:.0} min ({file}): {short}{}", secs / 60.0, if mol.chars().count() > 100 { "..." } else { "" });
                 }
                 *ls = Instant::now();
             }
@@ -778,7 +778,7 @@ pub fn renormalize_internal_database(py: Python, input_dir: &str, output_dir: &s
         },
     ));
     if let Some(e) = interrupted.into_inner().unwrap() {
-        println!("\nArrêté. Ce qui est calculé est gardé (fichiers .reprise) : relancer le script reprend là où il s'était arrêté.");
+        println!("\nStopped. What is computed is kept (.reprise files): running the script again resumes where it stopped.");
         return Err(e);
     }
     match r {
@@ -796,8 +796,8 @@ mod tests {
         let classes = Series::new("NPCLASS_PATHWAY", &[Some("Alkaloids"), None, Some("Terpenoids"), Some("X")])
             .cast(&DataType::Categorical(None, Default::default())).unwrap();
         DataFrame::new(vec![
-            // 1 : forme iminol -> SMILES amide, même clé ; 2 : éthanol inchangé ;
-            // 3 : carboxylate chargé -> neutralisé, clé et formule changent ; 4 : illisible ; 5 : sans structure
+            // 1: iminol form -> amide SMILES, same key; 2: ethanol unchanged;
+            // 3: charged carboxylate -> neutralized, key and formula change; 4: unreadable; 5: without structure
             Series::new("INCHIKEY", &[Some("OKJIRPAQVSHGFK-UHFFFAOYSA-N"), Some("LFQSCWFLJHTTHZ-UHFFFAOYSA-N"), Some("QTBSBXVTEAMEQO-UHFFFAOYSA-M"), Some("XXXXXXXXXXXXXX-UHFFFAOYSA-N"), None]),
             Series::new("INCHI", &[None::<&str>, Some("InChI=1S/C2H6O/c1-2-3/h3H,2H2,1H3"), None, None, None]),
             Series::new("SMILES", &[Some("CC(O)=NCC(=O)O"), Some("CCO"), Some("CC(=O)[O-]"), Some("pas un smiles"), None]),
@@ -809,53 +809,53 @@ mod tests {
     }
 
     #[test]
-    fn colonnes_de_structure_recalculees_le_reste_recopie() {
+    fn structure_columns_recomputed_rest_copied() {
         let df = frame();
         let (out, st) = renormalize_frame(&df).unwrap().unwrap();
         assert_eq!((st.rows, st.with_structure, st.failed), (5, 4, 1));
         let col = |c: &str| out.column(c).unwrap().str().unwrap().clone();
         let (k, s, f) = (col("INCHIKEY"), col("SMILES"), col("FORMULA"));
-        // Même traitement que les spectres
+        // Same processing as the spectra
         let same = |m: &str, c: &str| crate::rdkit_native::process_single(m, "", "").into_iter().find(|x| x.0 == c).unwrap().1;
         assert_eq!(s.get(0), Some("CC(=O)NCC(=O)O"));
         assert_eq!(k.get(0), Some(same("CC(O)=NCC(=O)O", "INCHIKEY").as_str()));
         assert_eq!(s.get(1), Some("CCO"));
-        assert_eq!(k.get(2), Some(same("CC(=O)[O-]", "INCHIKEY").as_str())); // acide acétique neutralisé
+        assert_eq!(k.get(2), Some(same("CC(=O)[O-]", "INCHIKEY").as_str())); // neutralized acetic acid
         assert_eq!(f.get(2), Some("C2H4O2"));
-        // illisible et sans structure : inchangés
+        // unreadable and without structure: unchanged
         assert_eq!((k.get(3), s.get(3), f.get(3)), (Some("XXXXXXXXXXXXXX-UHFFFAOYSA-N"), Some("pas un smiles"), Some("?")));
         assert_eq!((k.get(4), s.get(4)), (None, None));
         let m = out.column("EXACTMASS").unwrap().f64().unwrap().clone();
         assert!((m.get(2).unwrap() - 60.021129).abs() < 1e-5);
         assert_eq!(m.get(4), Some(1.0));
         for c in ["NAME", "NPCLASS_PATHWAY"] {
-            assert!(out.column(c).unwrap().equals_missing(df.column(c).unwrap()), "colonne {c} modifiée");
+            assert!(out.column(c).unwrap().equals_missing(df.column(c).unwrap()), "column {c} modified");
         }
     }
 
     #[test]
-    fn base_relue_par_fraghub() {
+    fn database_read_back_by_fraghub() {
         let dir = std::env::temp_dir().join(format!("fraghub_renorm_{}", std::process::id()));
         let (src, dst) = (dir.join("in"), dir.join("out"));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&src).unwrap();
         let mut df = frame();
         ParquetWriter::new(fs::File::create(src.join("part_0000.parquet")).unwrap()).finish(&mut df).unwrap();
-        let mut sans = DataFrame::new(vec![Series::new("INCHIKEY", &[Some("ZZZZZZZZZZZZZZ-UHFFFAOYSA-N")]), Series::new("EXACTMASS", &[Some(3.0)])]).unwrap();
-        ParquetWriter::new(fs::File::create(src.join("part_0001.parquet")).unwrap()).finish(&mut sans).unwrap();
+        let mut without = DataFrame::new(vec![Series::new("INCHIKEY", &[Some("ZZZZZZZZZZZZZZ-UHFFFAOYSA-N")]), Series::new("EXACTMASS", &[Some(3.0)])]).unwrap();
+        ParquetWriter::new(fs::File::create(src.join("part_0001.parquet")).unwrap()).finish(&mut without).unwrap();
         let st = renormalize_database(&src, &dst, None, RenormOptions::default(), &|_| {}, &|_: &Progress| true).unwrap();
         assert_eq!(st.duplicate_keys, 0);
         assert_eq!(fs::read(src.join("part_0001.parquet")).unwrap(), fs::read(dst.join("part_0001.parquet")).unwrap());
         let db = CompoundDb::load(&dst, "INCHIKEY");
         let key = crate::rdkit_native::process_single("CC(=O)[O-]", "", "").into_iter().find(|x| x.0 == "INCHIKEY").unwrap().1;
-        let loc = db.locate(&key).expect("clé neutralisée trouvée");
+        let loc = db.locate(&key).expect("neutralized key found");
         assert_eq!(db.value(loc, db.column_id("NAME").unwrap()).as_deref(), Some("acetate"));
         assert!(db.locate("ZZZZZZZZZZZZZZ-UHFFFAOYSA-N").is_some());
         let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn reprise_a_la_molecule_pres() {
+    fn resume_at_the_exact_molecule() {
         let dir = std::env::temp_dir().join(format!("fraghub_renorm_stop_{}", std::process::id()));
         let (src, dst, ref_) = (dir.join("in"), dir.join("out"), dir.join("ref"));
         let _ = fs::remove_dir_all(&dir);
@@ -864,43 +864,43 @@ mod tests {
             let mut df = frame();
             ParquetWriter::new(fs::File::create(src.join(name)).unwrap()).finish(&mut df).unwrap();
         }
-        // Référence : traitement d'un coup
+        // Reference: processing in one go
         renormalize_database(&src, &ref_, None, RenormOptions::default(), &|_| {}, &|_: &Progress| true).unwrap();
 
-        // Arrêt demandé dès le début : erreur « interrompu », aucun fichier .en_cours laissé à moitié
+        // Stop requested from the start: "interrupted" error, no half-written .en_cours file left
         let r = renormalize_database(&src, &dst, None, RenormOptions::default(), &|_| {}, &|_: &Progress| false);
         assert!(r.is_err());
         assert!(fs::read_dir(&dst).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().ends_with(".en_cours")));
-        // Fichier de reprise fabriqué : la ligne 0 du 2e fichier est « déjà calculée » avec un SMILES repère ;
-        // il doit être repris tel quel (preuve que la reprise évite le recalcul)
+        // Hand-made checkpoint file: row 0 of the 2nd file is "already computed" with a marker SMILES;
+        // it must be reused as-is (proof that the checkpoint avoids recomputation)
         let _ = fs::remove_file(dst.join("part_0001.parquet"));
         fs::write(dst.join("part_0001.parquet.reprise"),
             format!("{}{{coupé", checkpoint_line(0, &[("INCHIKEY", "OKJIRPAQVSHGFK-UHFFFAOYSA-N".into()), ("SMILES", "REPERE".into())]))).unwrap();
         let st = renormalize_database(&src, &dst, None, RenormOptions::default(), &|_| {}, &|_: &Progress| true).unwrap();
         assert!(st.rows <= 10);
-        assert!(!dst.join("part_0001.parquet.reprise").exists(), "fichier de reprise supprimé après écriture");
+        assert!(!dst.join("part_0001.parquet.reprise").exists(), "checkpoint file deleted after writing");
         let read = |p: &Path| { let mut f = fs::File::open(p).unwrap(); ParquetReader::new(&mut f).finish().unwrap() };
         let smi = read(&dst.join("part_0001.parquet")).column("SMILES").unwrap().str().unwrap().get(0).map(|s| s.to_string());
         assert_eq!(smi.as_deref(), Some("REPERE"));
-        // Le 1er fichier, lui, est identique à la référence
+        // The 1st file, for its part, is identical to the reference
         assert!(read(&dst.join("part_0000.parquet")).equals_missing(&read(&ref_.join("part_0000.parquet"))));
         let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn temps_limite_du_mode_diagnostic() {
-        // Macrocycle C99H90O54 (environ 270 s de tautomère sans limite) : arrêté vite, aucun résultat gardé
+    fn diagnostic_mode_time_limit() {
+        // Macrocycle C99H90O54 (about 270 s of tautomer without limit): stopped quickly, no result kept
         let t = Instant::now();
-        assert!(compute_one_limited(GEANT, 3.0).is_none());
-        assert!(t.elapsed() < Duration::from_secs(60), "arrêt en {:?}", t.elapsed());
-        // Molécules ordinaires : même résultat qu'en calcul normal, avec ou sans temps limite
+        assert!(compute_one_limited(GIANT, 3.0).is_none());
+        assert!(t.elapsed() < Duration::from_secs(60), "stopped in {:?}", t.elapsed());
+        // Ordinary molecules: same result as in normal computation, with or without time limit
         for m in ["InChI=1S/C9H8O4/c1-6(10)13-8-5-3-2-4-7(8)9(11)12/h2-5H,1H3,(H,11,12)", "CC(=O)Oc1ccccc1C(=O)O",
                   "O=C1NC(=O)C=C1", "Oc1ccncc1", "C[C@@H](N)C(=O)O"] {
             assert_eq!(compute_one_limited(m, 60.0), Some(compute_one(m)), "{m}");
         }
-        // Le temps limite ne reste pas actif après l'appel : calcul normal ensuite sur le même thread
+        // The time limit does not stay active after the call: normal computation afterwards on the same thread
         assert!(!compute_one("Oc1ccncc1").is_empty());
-        // Liste des molécules trop longues relue (fichier, ligne)
+        // List of too-long molecules read back (file, row)
         let dir = std::env::temp_dir().join(format!("fraghub_renorm_tl_{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let f = dir.join("_molecules_trop_longues.tsv");
@@ -911,9 +911,9 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    const GEANT: &str = "InChI=1S/C99H90O54/c100-82(101)28-136-64-12-48-2-50-14-70(142-34-88(112)113)52(16-68(50)140-32-86(108)109)4-54-18-74(146-38-92(120)121)56(20-72(54)144-36-90(116)117)6-58-22-78(150-42-96(128)129)60(24-76(58)148-40-94(124)125)8-62-26-81(153-45-99(134)135)63(27-80(62)152-44-98(132)133)9-61-25-77(149-41-95(126)127)59(23-79(61)151-43-97(130)131)7-57-21-73(145-37-91(118)119)55(19-75(57)147-39-93(122)123)5-53-17-69(141-33-87(110)111)51(15-71(53)143-35-89(114)115)3-49-13-65(137-29-83(102)103)47(11-67(49)139-31-85(106)107)1-46(64)10-66(48)138-30-84(104)105/h10-27H,1-9,28-45H2,(H,100,101)(H,102,103)(H,104,105)(H,106,107)(H,108,109)(H,110,111)(H,112,113)(H,114,115)(H,116,117)(H,118,119)(H,120,121)(H,122,123)(H,124,125)(H,126,127)(H,128,129)(H,130,131)(H,132,133)(H,134,135)";
+    const GIANT: &str = "InChI=1S/C99H90O54/c100-82(101)28-136-64-12-48-2-50-14-70(142-34-88(112)113)52(16-68(50)140-32-86(108)109)4-54-18-74(146-38-92(120)121)56(20-72(54)144-36-90(116)117)6-58-22-78(150-42-96(128)129)60(24-76(58)148-40-94(124)125)8-62-26-81(153-45-99(134)135)63(27-80(62)152-44-98(132)133)9-61-25-77(149-41-95(126)127)59(23-79(61)151-43-97(130)131)7-57-21-73(145-37-91(118)119)55(19-75(57)147-39-93(122)123)5-53-17-69(141-33-87(110)111)51(15-71(53)143-35-89(114)115)3-49-13-65(137-29-83(102)103)47(11-67(49)139-31-85(106)107)1-46(64)10-66(48)138-30-84(104)105/h10-27H,1-9,28-45H2,(H,100,101)(H,102,103)(H,104,105)(H,106,107)(H,108,109)(H,110,111)(H,112,113)(H,114,115)(H,116,117)(H,118,119)(H,120,121)(H,122,123)(H,124,125)(H,126,127)(H,128,129)(H,130,131)(H,132,133)(H,134,135)";
 
-    /// État partagé réduit à un fichier (celui de `frame()`), pour tester la surveillance sans RDKit.
+    /// Shared state reduced to one file (the one of `frame()`), to test the watching without RDKit.
     fn shared_for_test(dir: &Path, opts: RenormOptions) -> Shared {
         use std::sync::Mutex;
         let targets = targets_of(&frame()).unwrap();
@@ -935,9 +935,9 @@ mod tests {
     }
 
     #[test]
-    fn surveillance_par_le_thread_principal() {
-        // Une molécule en cours depuis 400 s avec une limite de 300 s : notée une seule fois par le thread
-        // principal, son résultat ignoré quand il arrive ; une molécule ordinaire est traitée normalement.
+    fn watching_by_the_main_thread() {
+        // A molecule in progress for 400 s with a limit of 300 s: recorded only once by the main
+        // thread, its result ignored when it arrives; an ordinary molecule is processed normally.
         use std::io::Write;
         let dir = std::env::temp_dir().join(format!("fraghub_renorm_watch_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
@@ -946,42 +946,42 @@ mod tests {
         let now = Instant::now();
         let long_ago = now.checked_sub(Duration::from_secs(400)).unwrap();
         let remaining = sh.parts[0].remaining.load(Ordering::Relaxed);
-        // Rien en cours, file vide : plus rien à attendre
+        // Nothing in progress, empty queue: nothing left to wait for
         assert!(sh.watch_running(now));
-        // Molécule 1 en cours depuis 400 s sur le thread 0
+        // Molecule 1 in progress for 400 s on thread 0
         sh.active.store(1, Ordering::Relaxed);
         sh.running.lock().unwrap()[0] = Some(Running { start: long_ago, part: 0, row: 1, noted: false });
-        assert!(sh.watch_running(now), "il ne reste qu'une molécule notée : plus rien à attendre");
+        assert!(sh.watch_running(now), "only a recorded molecule is left: nothing left to wait for");
         assert!(sh.watch_running(now));
         let tsv = || fs::read_to_string(dir.join("_molecules_trop_longues.tsv")).unwrap();
         let lines: Vec<String> = tsv().lines().map(String::from).collect();
-        assert_eq!(lines.len(), 1, "notée une seule fois : {lines:?}");
+        assert_eq!(lines.len(), 1, "recorded only once: {lines:?}");
         assert_eq!(lines[0], format!("400\tpart_0000.parquet\t1\t{}", sh.parts[0].targets[1].as_ref().unwrap()));
         assert_eq!((sh.too_long.load(Ordering::Relaxed), sh.done.load(Ordering::Relaxed)), (1, 1));
-        assert_eq!(sh.parts[0].remaining.load(Ordering::Relaxed), remaining, "sans retrait, le fichier reste retenu");
-        // Son résultat arrive : ignoré (pas de reprise, pas de résultat, rien de compté)
+        assert_eq!(sh.parts[0].remaining.load(Ordering::Relaxed), remaining, "without drop, the file stays held back");
+        // Its result arrives: ignored (no checkpoint, no result, nothing counted)
         sh.finish(0, 0, 1, Some(vec![("SMILES", "TARD".into())]), 400.0);
         sh.parts[0].writer.lock().unwrap().as_mut().unwrap().flush().unwrap();
         assert_eq!(fs::read_to_string(dir.join("part_0000.parquet.reprise")).unwrap(), "");
         assert!(sh.parts[0].results.lock().unwrap()[1].is_none());
         assert_eq!((sh.too_long.load(Ordering::Relaxed), sh.done.load(Ordering::Relaxed), sh.active.load(Ordering::Relaxed)), (1, 1, 0));
         assert_eq!(tsv().lines().count(), 1);
-        // Une molécule ordinaire finie en 1 s : reprise, résultat, compteurs
+        // An ordinary molecule finished in 1 s: checkpoint, result, counters
         sh.active.store(1, Ordering::Relaxed);
         sh.running.lock().unwrap()[1] = Some(Running { start: now, part: 0, row: 0, noted: false });
-        assert!(!sh.watch_running(now), "une molécule ordinaire en cours : il faut l'attendre");
+        assert!(!sh.watch_running(now), "an ordinary molecule in progress: it must be waited for");
         sh.finish(1, 0, 0, Some(vec![("SMILES", "OK".into())]), 1.0);
         sh.parts[0].writer.lock().unwrap().as_mut().unwrap().flush().unwrap();
         assert_eq!(fs::read_to_string(dir.join("part_0000.parquet.reprise")).unwrap(), checkpoint_line(0, &[("SMILES", "OK".into())]));
         assert_eq!(sh.parts[0].results.lock().unwrap()[0].as_ref().unwrap()[0].1, "OK");
         assert_eq!((sh.done.load(Ordering::Relaxed), sh.parts[0].remaining.load(Ordering::Relaxed)), (2, remaining - 1));
-        // RDKit arrêté par le temps limite (résultat None), molécule non notée par le thread principal : notée ici
+        // RDKit stopped by the time limit (None result), molecule not recorded by the main thread: recorded here
         sh.active.store(1, Ordering::Relaxed);
         sh.running.lock().unwrap()[1] = Some(Running { start: now, part: 0, row: 2, noted: false });
         sh.finish(1, 0, 2, None, 300.0);
         assert_eq!(tsv().lines().count(), 2);
         assert_eq!(sh.too_long.load(Ordering::Relaxed), 2);
-        // Mode retrait : la molécule notée ne retient plus le fichier
+        // Drop mode: the recorded molecule no longer holds back the file
         let sh2 = shared_for_test(&dir, RenormOptions { max_secs: Some(300.0), drop_too_long: true, ..Default::default() });
         sh2.active.store(1, Ordering::Relaxed);
         sh2.running.lock().unwrap()[0] = Some(Running { start: long_ago, part: 0, row: 1, noted: false });
@@ -992,10 +992,10 @@ mod tests {
     }
 
     #[test]
-    fn retrait_des_molecules_trop_longues() {
-        // Fichier : éthanol, macrocycle géant, acétate. Diagnostic (3 s) sans retrait : fichier non écrit ;
-        // puis avec retrait : fichier écrit sans le géant, identique au calcul direct des deux autres lignes,
-        // molécules ordinaires reprises sans recalcul, géant noté une seule fois.
+    fn dropping_too_long_molecules() {
+        // File: ethanol, giant macrocycle, acetate. Diagnostic (3 s) without drop: file not written;
+        // then with drop: file written without the giant, identical to the direct computation of the other two rows,
+        // ordinary molecules reused without recomputation, giant recorded only once.
         let dir = std::env::temp_dir().join(format!("fraghub_renorm_drop_{}", std::process::id()));
         let (src, dst, src2, ref_) = (dir.join("in"), dir.join("out"), dir.join("in2"), dir.join("ref"));
         let _ = fs::remove_dir_all(&dir);
@@ -1003,31 +1003,31 @@ mod tests {
         fs::create_dir_all(&src2).unwrap();
         let mut df = DataFrame::new(vec![
             Series::new("INCHIKEY", &[Some("LFQSCWFLJHTTHZ-UHFFFAOYSA-N"), Some("AAAAAAAAAAAAAA-UHFFFAOYSA-N"), Some("QTBSBXVTEAMEQO-UHFFFAOYSA-M")]),
-            Series::new("INCHI", &[Some("InChI=1S/C2H6O/c1-2-3/h3H,2H2,1H3"), Some(GEANT), None]),
+            Series::new("INCHI", &[Some("InChI=1S/C2H6O/c1-2-3/h3H,2H2,1H3"), Some(GIANT), None]),
             Series::new("SMILES", &[Some("CCO"), None, Some("CC(=O)[O-]")]),
             Series::new("NAME", &[Some("ethanol"), Some("geant"), Some("acetate")]),
         ]).unwrap();
         ParquetWriter::new(fs::File::create(src.join("part_0000.parquet")).unwrap()).finish(&mut df).unwrap();
-        let mut sans = df.filter(&BooleanChunked::from_slice("k", &[true, false, true])).unwrap();
-        ParquetWriter::new(fs::File::create(src2.join("part_0000.parquet")).unwrap()).finish(&mut sans).unwrap();
+        let mut without = df.filter(&BooleanChunked::from_slice("k", &[true, false, true])).unwrap();
+        ParquetWriter::new(fs::File::create(src2.join("part_0000.parquet")).unwrap()).finish(&mut without).unwrap();
         renormalize_database(&src2, &ref_, None, RenormOptions::default(), &|_| {}, &|_: &Progress| true).unwrap();
 
         let diag = RenormOptions { max_secs: Some(3.0), ..Default::default() };
         let st = renormalize_database(&src, &dst, None, diag, &|_| {}, &|_: &Progress| true).unwrap();
-        assert_eq!(st.rows, 0, "fichier non écrit : rien compté");
+        assert_eq!(st.rows, 0, "file not written: nothing counted");
         assert!(!dst.join("part_0000.parquet").exists());
         let tsv = dst.join("_molecules_trop_longues.tsv");
         assert_eq!(read_too_long(&tsv), [("part_0000.parquet".to_string(), 1)].into_iter().collect());
-        let reprise = fs::read_to_string(dst.join("part_0000.parquet.reprise")).unwrap();
-        assert_eq!(reprise.lines().count(), 2);
+        let checkpoint_text = fs::read_to_string(dst.join("part_0000.parquet.reprise")).unwrap();
+        assert_eq!(checkpoint_text.lines().count(), 2);
 
-        // Reprise avec retrait : les deux lignes de reprise sont reprises telles quelles (repère sur l'une)
-        let marked = reprise.replace("\"CCO\"", "\"REPERE\"");
-        assert_ne!(marked, reprise);
+        // Resume with drop: the two checkpoint lines are reused as-is (marker on one of them)
+        let marked = checkpoint_text.replace("\"CCO\"", "\"REPERE\"");
+        assert_ne!(marked, checkpoint_text);
         fs::write(dst.join("part_0000.parquet.reprise"), &marked).unwrap();
         let st = renormalize_database(&src, &dst, None, RenormOptions { drop_too_long: true, ..diag }, &|_| {}, &|_: &Progress| true).unwrap();
         assert_eq!((st.rows, st.with_structure), (2, 2));
-        assert_eq!(fs::read_to_string(&tsv).unwrap().lines().count(), 1, "pas notée de nouveau");
+        assert_eq!(fs::read_to_string(&tsv).unwrap().lines().count(), 1, "not recorded again");
         assert!(!dst.join("part_0000.parquet.reprise").exists());
         let read = |p: &Path| { let mut f = fs::File::open(p).unwrap(); ParquetReader::new(&mut f).finish().unwrap() };
         let out = read(&dst.join("part_0000.parquet"));
@@ -1035,7 +1035,7 @@ mod tests {
         let names: Vec<Option<&str>> = out.column("NAME").unwrap().str().unwrap().into_iter().collect();
         assert_eq!(names, vec![Some("ethanol"), Some("acetate")]);
         assert_eq!(out.column("SMILES").unwrap().str().unwrap().get(0), Some("REPERE"));
-        // Sans le repère, identique au calcul direct des deux lignes gardées
+        // Without the marker, identical to the direct computation of the two kept rows
         let reference = read(&ref_.join("part_0000.parquet"));
         let same_cols = |d: &DataFrame| d.select(["INCHIKEY", "INCHI", "NAME"]).unwrap();
         assert!(same_cols(&out).equals_missing(&same_cols(&reference)));
@@ -1044,17 +1044,17 @@ mod tests {
     }
 
     #[test]
-    fn garde_des_molecules_trop_longues() {
-        // Même fichier que pour le retrait. Diagnostic (3 s) puis garde : fichier écrit avec ses trois lignes ;
-        // le géant garde exactement ses valeurs d'origine, sans marque RDKIT_VERSION ; les deux autres lignes
-        // sont calculées normalement. Retrait et garde ensemble : refusé.
+    fn keeping_too_long_molecules() {
+        // Same file as for the drop. Diagnostic (3 s) then keep: file written with its three rows;
+        // the giant keeps exactly its original values, without the RDKIT_VERSION mark; the other two rows
+        // are computed normally. Drop and keep together: refused.
         let dir = std::env::temp_dir().join(format!("fraghub_renorm_keep_{}", std::process::id()));
         let (src, dst) = (dir.join("in"), dir.join("out"));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&src).unwrap();
         let mut df = DataFrame::new(vec![
             Series::new("INCHIKEY", &[Some("LFQSCWFLJHTTHZ-UHFFFAOYSA-N"), Some("AAAAAAAAAAAAAA-UHFFFAOYSA-N"), Some("QTBSBXVTEAMEQO-UHFFFAOYSA-M")]),
-            Series::new("INCHI", &[Some("InChI=1S/C2H6O/c1-2-3/h3H,2H2,1H3"), Some(GEANT), None]),
+            Series::new("INCHI", &[Some("InChI=1S/C2H6O/c1-2-3/h3H,2H2,1H3"), Some(GIANT), None]),
             Series::new("SMILES", &[Some("CCO"), Some("SMILES_GEANT_ORIGINE"), Some("CC(=O)[O-]")]),
             Series::new("FORMULA", &[Some("C2H6O"), Some("FORMULE_ORIGINE"), Some("C2H3O2")]),
             Series::new("NAME", &[Some("ethanol"), Some("geant"), Some("acetate")]),
@@ -1066,21 +1066,21 @@ mod tests {
 
         let diag = RenormOptions { max_secs: Some(3.0), ..Default::default() };
         renormalize_database(&src, &dst, None, diag, &|_| {}, &|_: &Progress| true).unwrap();
-        assert!(!dst.join("part_0000.parquet").exists(), "sans garde ni retrait : fichier non écrit");
+        assert!(!dst.join("part_0000.parquet").exists(), "without keep or drop: file not written");
         let st = renormalize_database(&src, &dst, None, RenormOptions { keep_too_long: true, ..diag }, &|_| {}, &|_: &Progress| true).unwrap();
-        assert_eq!((st.rows, st.with_structure, st.rdkit_marked), (3, 2, 1), "le géant n'est ni calculé ni marqué");
-        assert_eq!(fs::read_to_string(dst.join("_molecules_trop_longues.tsv")).unwrap().lines().count(), 1, "pas notée de nouveau");
+        assert_eq!((st.rows, st.with_structure, st.rdkit_marked), (3, 2, 1), "the giant is neither computed nor marked");
+        assert_eq!(fs::read_to_string(dst.join("_molecules_trop_longues.tsv")).unwrap().lines().count(), 1, "not recorded again");
         assert!(!dst.join("part_0000.parquet.reprise").exists());
 
         let read = |p: &Path| { let mut f = fs::File::open(p).unwrap(); ParquetReader::new(&mut f).finish().unwrap() };
         let out = read(&dst.join("part_0000.parquet"));
         assert_eq!(out.height(), 3);
-        // Le géant : toutes ses valeurs d'origine, sans marque
-        let geant_out = out.slice(1, 1).select(["INCHIKEY", "INCHI", "SMILES", "FORMULA", "NAME"]).unwrap();
-        let geant_in = df.slice(1, 1).select(["INCHIKEY", "INCHI", "SMILES", "FORMULA", "NAME"]).unwrap();
-        assert!(geant_out.equals_missing(&geant_in));
+        // The giant: all its original values, without the mark
+        let giant_out = out.slice(1, 1).select(["INCHIKEY", "INCHI", "SMILES", "FORMULA", "NAME"]).unwrap();
+        let giant_in = df.slice(1, 1).select(["INCHIKEY", "INCHI", "SMILES", "FORMULA", "NAME"]).unwrap();
+        assert!(giant_out.equals_missing(&giant_in));
         assert_eq!(out.column(crate::rdkit_native::RDKIT_VERSION_COLUMN).unwrap().str().unwrap().get(1), None);
-        // Les deux autres : calculées normalement (éthanol marquée pour le cache, acétate calculée depuis son SMILES)
+        // The other two: computed normally (ethanol marked for the cache, acetate computed from its SMILES)
         let direct = |i: usize, col: &str| out.column(col).unwrap().str().unwrap().get(i).map(|s| s.to_string());
         assert_eq!(direct(0, "SMILES").as_deref(), Some("CCO"));
         assert_eq!(direct(0, "INCHIKEY").as_deref(), Some("LFQSCWFLJHTTHZ-UHFFFAOYSA-N"));
@@ -1089,9 +1089,9 @@ mod tests {
     }
 
     #[test]
-    fn arret_sans_attendre_une_molecule_geante() {
-        // Macrocycle C99H90O54 de la base : environ 270 s de calcul du tautomère. L'arrêt doit rendre la main
-        // tout de suite, sans attendre la fin de ce calcul.
+    fn stop_without_waiting_for_a_giant_molecule() {
+        // Macrocycle C99H90O54 from the database: about 270 s of tautomer computation. The stop must return control
+        // right away, without waiting for the end of this computation.
         let dir = std::env::temp_dir().join(format!("fraghub_renorm_geant_{}", std::process::id()));
         let (src, dst) = (dir.join("in"), dir.join("out"));
         let _ = fs::remove_dir_all(&dir);
@@ -1106,14 +1106,14 @@ mod tests {
         let calls = AtomicUsize::new(0);
         let r = renormalize_database(&src, &dst, None, RenormOptions::default(), &|_| {}, &|_: &Progress| calls.fetch_add(1, Ordering::Relaxed) < 4);
         assert!(r.is_err());
-        assert!(t.elapsed() < Duration::from_secs(20), "arrêt en {:?}", t.elapsed());
+        assert!(t.elapsed() < Duration::from_secs(20), "stopped in {:?}", t.elapsed());
         assert!(!dst.join("part_0000.parquet").exists());
         let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn ordre_et_resultats_identiques_au_calcul_direct() {
-        // La file d'attente commune à plusieurs fichiers donne exactement le même résultat que le calcul direct
+    fn order_and_results_identical_to_direct_computation() {
+        // The queue shared by several files gives exactly the same result as the direct computation
         let dir = std::env::temp_dir().join(format!("fraghub_renorm_same_{}", std::process::id()));
         let (src, dst) = (dir.join("in"), dir.join("out"));
         let _ = fs::remove_dir_all(&dir);
@@ -1128,7 +1128,7 @@ mod tests {
     }
 
     #[test]
-    fn atomes_lourds_et_grosses_molecules_a_la_fin() {
+    fn heavy_atoms_and_big_molecules_last() {
         assert_eq!(heavy_atoms("InChI=1S/C216H184N16O8/c1-137"), 240);
         assert_eq!(heavy_atoms("InChI=1S/C10H12.2ClH/c1"), 12);
         assert_eq!(heavy_atoms("InChI=1S/H2O/h1H2"), 1);
@@ -1139,7 +1139,7 @@ mod tests {
     }
 
     #[test]
-    fn sous_ensemble_de_fichiers() {
+    fn subset_of_files() {
         let dir = std::env::temp_dir().join(format!("fraghub_renorm_only_{}", std::process::id()));
         let (src, dst) = (dir.join("in"), dir.join("out"));
         let _ = fs::remove_dir_all(&dir);
@@ -1156,17 +1156,17 @@ mod tests {
     }
 
     #[test]
-    fn refuse_d_ecrire_dans_le_dossier_d_entree() {
+    fn refuses_to_write_into_the_input_folder() {
         let d = std::env::temp_dir();
         assert!(renormalize_database(&d, &d, None, RenormOptions::default(), &|_| {}, &|_: &Progress| true).is_err());
     }
 }
 
-/// Essai sur une vraie base : FRAGHUB_RENORM_IN=... FRAGHUB_RENORM_OUT=... cargo test --release -- --ignored vraie_base --nocapture
+/// Test on a real database: FRAGHUB_RENORM_IN=... FRAGHUB_RENORM_OUT=... cargo test --release -- --ignored real_database --nocapture
 #[cfg(test)]
 #[test]
 #[ignore]
-fn vraie_base() {
+fn real_database() {
     let (i, o) = (std::env::var("FRAGHUB_RENORM_IN").unwrap(), std::env::var("FRAGHUB_RENORM_OUT").unwrap());
     renormalize_database(Path::new(&i), Path::new(&o), None, RenormOptions::from_env(), &|m| println!("{m}"), &|_: &Progress| true).unwrap();
 }

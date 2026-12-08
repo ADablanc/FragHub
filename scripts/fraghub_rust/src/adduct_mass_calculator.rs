@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use lazy_static::lazy_static;
 use regex::Regex;
 
-// Masses monoisotopiques des éléments (en Daltons)
+// Monoisotopic masses of the elements (in Daltons)
 lazy_static! {
     static ref MONOISOTOPIC: HashMap<&'static str, f64> = {
         let mut m = HashMap::new();
@@ -30,10 +30,10 @@ lazy_static! {
         m.insert("Cu", 62.92959772);
         m.insert("Mn", 54.9380451);
         m.insert("Co", 58.9331950);
-        // Ajoutés le 6 novembre 2026 : oligo-éléments, métaux lourds, médicaments et agents de contraste.
-        // Masse de l'isotope le plus abondant, valeurs NIST (« Atomic Weights and Isotopic Compositions »,
-        // mêmes valeurs que les 23 éléments ci-dessus, écart < 1e-6 Da), recoupées avec l'évaluation AME2020
-        // (écart < 1e-5 Da). Tc est absent : il n'a pas d'isotope stable.
+        // Added on 6 November 2026: trace elements, heavy metals, drugs and contrast agents.
+        // Mass of the most abundant isotope, NIST values ("Atomic Weights and Isotopic Compositions",
+        // same values as the 23 elements above, difference < 1e-6 Da), cross-checked with the AME2020 evaluation
+        // (difference < 1e-5 Da). Tc is absent: it has no stable isotope.
         m.insert("Al", 26.98153863);   // Al-27
         m.insert("V", 50.9439595);     // V-51
         m.insert("Cr", 51.9405075);    // Cr-52
@@ -67,17 +67,17 @@ lazy_static! {
     static ref ADDUCT_RE: Regex = Regex::new(r"^\[(\d*)M((?:[+-][^]]+)*)\](\d*)(\*?[+-])$").unwrap();
     static ref MOD_SPLIT_RE: Regex = Regex::new(r"([+-])(\d*)([A-Z][A-Za-z0-9]*)").unwrap();
 
-    // Nombre de molécules M en tête d'adduit : "[2M+H]+", "[(2M-2H+Ca)-H]-", "[M+H]+" (vide = 1).
+    // Number of M molecules at the start of the adduct: "[2M+H]+", "[(2M-2H+Ca)-H]-", "[M+H]+" (empty = 1).
     static ref ADDUCT_NMOL_RE: Regex = Regex::new(r"^\s*\[\(?(\d*)M").unwrap();
-    // Charge après le crochet fermant : "]2-", "]+", "]*+" (radical), suffixe isotopique toléré ("]2-_37Cl1").
+    // Charge after the closing bracket: "]2-", "]+", "]*+" (radical), isotopic suffix tolerated ("]2-_37Cl1").
     static ref ADDUCT_CHARGE_RE: Regex = Regex::new(r"\](\d*)\*?[+-]").unwrap();
 }
 
-/// Lit le nombre de molécules (n) et la valeur absolue de la charge (z) d'un adduit au format FragHub
-/// (colonne `fraghub_default` de `adduct_to_convert.csv`).
+/// Reads the number of molecules (n) and the absolute value of the charge (z) of an adduct in FragHub format
+/// (`fraghub_default` column of `adduct_to_convert.csv`).
 ///
-/// Exemples : "[M+H]+" -> (1, 1) ; "[2M+H]+" -> (2, 1) ; "[M+2H]2+" -> (1, 2) ; "[(2M-2H+Ca)-H]-" -> (2, 1).
-/// Retourne `None` si le format n'est pas reconnu.
+/// Examples: "[M+H]+" -> (1, 1); "[2M+H]+" -> (2, 1); "[M+2H]2+" -> (1, 2); "[(2M-2H+Ca)-H]-" -> (2, 1).
+/// Returns `None` if the format is not recognized.
 pub fn adduct_nmol_and_charge(adduct: &str) -> Option<(u32, u32)> {
     let n_caps = ADDUCT_NMOL_RE.captures(adduct)?;
     let z_caps = ADDUCT_CHARGE_RE.captures(adduct)?;
@@ -89,11 +89,11 @@ pub fn adduct_nmol_and_charge(adduct: &str) -> Option<(u32, u32)> {
     Some((n, z))
 }
 
-/// m/z du précurseur à partir de la masse exacte neutre M de la molécule et de la différence de masse
-/// de l'adduit (`massdiff`, masse TOTALE ajoutée/retirée, électrons compris, telle que dans
-/// `adduct_to_convert.csv`) : m/z = (n·M + massdiff) / z.
+/// Precursor m/z from the neutral exact mass M of the molecule and the mass difference
+/// of the adduct (`massdiff`, TOTAL mass added/removed, electrons included, as in
+/// `adduct_to_convert.csv`): m/z = (n·M + massdiff) / z.
 ///
-/// Si le format de l'adduit n'est pas reconnu, on retombe sur n = 1, z = 1 (comportement historique).
+/// If the adduct format is not recognized, fall back to n = 1, z = 1 (historical behaviour).
 pub fn precursor_mz_from_exact_mass(exact_mass: f64, mass_diff: f64, adduct: &str) -> f64 {
     let (n, z) = adduct_nmol_and_charge(adduct).unwrap_or((1, 1));
     (n as f64 * exact_mass + mass_diff) / z as f64
@@ -101,7 +101,7 @@ pub fn precursor_mz_from_exact_mass(exact_mass: f64, mass_diff: f64, adduct: &st
 
 pub const ELECTRON_MASS: f64 = 0.000548579909;
 
-/// Convertit une formule brute en dictionnaire d'atomes.
+/// Converts a molecular formula into a dictionary of atoms.
 pub fn parse_formula(formula: &str) -> HashMap<String, i32> {
     if formula.is_empty() || formula == "nan" || formula == "NOT FOUND" {
         return HashMap::new();
@@ -123,7 +123,7 @@ pub fn parse_formula(formula: &str) -> HashMap<String, i32> {
     counts
 }
 
-/// Convertit un dictionnaire d'atomes en chaîne de formule brute (convention Hill)
+/// Converts a dictionary of atoms into a molecular formula string (Hill convention)
 pub fn formula_to_str(counts: &HashMap<String, i32>) -> String {
     if counts.is_empty() {
         return String::new();
@@ -160,7 +160,7 @@ pub fn formula_to_str(counts: &HashMap<String, i32>) -> String {
     parts.join("")
 }
 
-/// Parse une formule au format crochet et retourne sa charge nette
+/// Parses a formula in bracket format and returns its net charge
 pub fn formula_net_charge(formula: &str) -> i32 {
     if let Some(caps) = CHARGED_RE.captures(formula) {
         let charge_str = caps.get(2).map_or("", |m| m.as_str());
@@ -184,7 +184,7 @@ pub fn format_charged_formula(formula_str: &str, charge_abs: i32, sign: &str) ->
     format!("[{}]{}", formula_str, suffix)
 }
 
-/// Parse un adduct et retourne (n_mol, mods_str, charge_abs, sign)
+/// Parses an adduct and returns (n_mol, mods_str, charge_abs, sign)
 pub fn parse_precursor_type(pt: &str) -> Option<(i32, String, i32, String)> {
     let pt = pt.trim();
     if let Some(caps) = ADDUCT_RE.captures(pt) {
@@ -299,7 +299,7 @@ pub fn compute_mz(precursor_formula: &str) -> Option<f64> {
             (neutral_mass + (charge_abs as f64) * ELECTRON_MASS) / (charge_abs as f64)
         };
         
-        Some((mz * 1_000_000.0).round() / 1_000_000.0) // Arrondi à 6 décimales
+        Some((mz * 1_000_000.0).round() / 1_000_000.0) // Rounded to 6 decimals
     } else {
         None
     }
@@ -308,18 +308,18 @@ pub fn compute_mz(precursor_formula: &str) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn masses_des_elements_ajoutes() {
-        // Valeurs de référence calculées avec pyteomics (masses NIST), indépendamment de cette table
+    fn masses_of_added_elements() {
+        // Reference values computed with pyteomics (NIST masses), independently of this table
         let close = |f: &str, v: f64| (exact_mass_from_counts(&parse_formula(f)) - v).abs() < 1e-6;
-        assert!(close("PtCl2H6N2", 298.95559466));      // cisplatine
-        assert!(close("C5H11AsO2", 177.99750109));      // arsénobétaïne
-        assert!(close("C16H28GdN6O9", 606.11588040));   // gadotéridol
-        assert!(close("C2H6Hg", 232.01759319));         // diméthylmercure
+        assert!(close("PtCl2H6N2", 298.95559466));      // cisplatin
+        assert!(close("C5H11AsO2", 177.99750109));      // arsenobetaine
+        assert!(close("C16H28GdN6O9", 606.11588040));   // gadoteridol
+        assert!(close("C2H6Hg", 232.01759319));         // dimethylmercury
     }
 
     use super::*;
 
-    const CAFFEINE: f64 = 194.080376; // masse monoisotopique neutre
+    const CAFFEINE: f64 = 194.080376; // neutral monoisotopic mass
 
     fn close(a: f64, b: f64) -> bool { (a - b).abs() < 1e-5 }
 

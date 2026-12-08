@@ -39,12 +39,12 @@ impl SplashSpectrum {
     }
 }
 
-/// Calcule le SPLASH (l'empreinte digitale unique) d'un spectre de masse.
+/// Computes the SPLASH (unique fingerprint) of a mass spectrum.
 ///
-/// Pour un développeur Python : Cette fonction effectue un hachage très complexe sur les pics.
-/// En Python, de lourdes manipulations de chaînes et des tris (`sort()`) répétés sur chaque spectre
-/// finiraient par bloquer le processeur. Ici, tout s'exécute à un niveau extrêmement bas (sur les
-/// octets directement via la crate `sha2`) avec un tri très optimisé, ce qui est foudroyant de vitesse.
+/// For a Python developer: this function performs a fairly complex hashing of the peaks.
+/// In Python, heavy string manipulation and repeated sorts (`sort()`) on every spectrum
+/// would end up blocking the processor. Here, everything runs at a very low level (directly on
+/// bytes via the `sha2` crate) with a highly optimised sort, which makes it blazingly fast.
 fn calculate_splash(spectrum: &SplashSpectrum) -> Option<String> {
     if spectrum.peaks.is_empty() { return None; }
     let initial_block = "splash10";
@@ -99,29 +99,29 @@ fn calculate_splash(spectrum: &SplashSpectrum) -> Option<String> {
     Some(format!("{}-{}-{}-{}", initial_block, prefilter_block, similarity_block, exact_hash))
 }
 
-/// Retire les pics inutilisables (intensité ou m/z nuls, négatifs ou non numériques) puis calcule le SPLASH.
+/// Removes unusable peaks (zero, negative or non-numeric intensity or m/z) then computes the SPLASH.
 ///
-/// Ces pics étaient retirés plus tard (filtre obligatoire du nettoyage), donc APRÈS le SPLASH : un même spectre
-/// avait deux SPLASH selon qu'il était exporté avec ou sans ses pics d'intensité 0 (GNPS : le JSON les garde,
-/// le MSP et le MGF non), et le dédoublonnage (SPLASH + InChIKey) ne reconnaissait pas le doublon. Un pic
-/// d'intensité 0 n'apporte rien : le spectre gardé ne change pas, seul son SPLASH devient le même partout.
+/// These peaks used to be removed later (mandatory cleaning filter), therefore AFTER the SPLASH: the same spectrum
+/// had two SPLASH depending on whether it was exported with or without its zero-intensity peaks (GNPS: the JSON keeps them,
+/// the MSP and the MGF do not), and deduplication (SPLASH + InChIKey) did not recognise the duplicate. A peak
+/// with intensity 0 adds nothing: the kept spectrum does not change, only its SPLASH becomes the same everywhere.
 fn clean_peaks_and_splash(spec: &mut crate::spectrum::Spectrum) -> Option<String> {
     let peaks = std::mem::take(&mut spec.peaks);
     spec.peaks = crate::peaks_filters::filters::remove_non_positive_peaks(peaks);
     calculate_splash(&SplashSpectrum::new(spec.peaks.clone()))
 }
 
-/// SPLASH d'une liste de pics déjà nettoyée (None si elle est vide). Sert au nettoyage des spectres : le SPLASH
-/// écrit dans les sorties est celui des pics écrits (spectrum_cleaning.rs).
+/// SPLASH of an already cleaned peak list (None if it is empty). Used when cleaning spectra: the SPLASH
+/// written to the outputs is the one of the written peaks (spectrum_cleaning.rs).
 pub(crate) fn splash_of_peaks(peaks: &[(f64, f64)]) -> Option<String> {
     calculate_splash(&SplashSpectrum::new(peaks.to_vec()))
 }
 
-/// Point d'entrée pour la génération parallèle des identifiants SPLASH.
+/// Entry point for the parallel generation of SPLASH identifiers.
 ///
-/// Pour un développeur Python : Observez `par_iter()` de Rayon, qui découpe intelligemment 
-/// les `chunks` de spectres entre les cœurs CPU. La fonction gère aussi des "Callbacks" (appels) 
-/// vers Python/Vue.js pour animer la barre de progression graphique sans bloquer l'interface.
+/// For a Python developer: note Rayon's `par_iter()`, which smartly splits 
+/// the `chunks` of spectra between the CPU cores. The function also handles "callbacks" 
+/// to Python/Vue.js to animate the graphical progress bar without blocking the interface.
 pub fn generate_splash_processing(
     py: Python,
     mut spectrum_list: Vec<crate::spectrum::Spectrum>,
@@ -134,7 +134,7 @@ pub fn generate_splash_processing(
 
     let total = spectrum_list.len();
 
-    // ⚠️ ORDRE CRITIQUE POUR L'INTERFACE VUE.JS
+    // ⚠️ ORDER IS CRITICAL FOR THE VUE.JS INTERFACE
     if let Some(cb) = &total_items_callback { cb.call1(py, (total,))?; }
     if let Some(cb) = &prefix_callback { cb.call1(py, (format!("Generating SPLASH IDs for [{}]:", filename),))?; }
     if let Some(cb) = &item_type_callback { cb.call1(py, ("spectra",))?; }
@@ -143,7 +143,7 @@ pub fn generate_splash_processing(
     let mut processed = 0;
 
     for chunk in spectrum_list.chunks_mut(chunk_size) {
-        crate::stop::check()?; // arrêt demandé (stop.rs)
+        crate::stop::check()?; // stop requested (stop.rs)
         let splash_results: Vec<Option<String>> = chunk
             .par_iter_mut()
             .map(clean_peaks_and_splash)
@@ -159,7 +159,7 @@ pub fn generate_splash_processing(
         if let Some(cb) = &progress_callback { cb.call1(py, (processed,))?; }
     }
 
-    // ⚠️ GARANTIE DU 100% POUR CLÔTURER L'INTERFACE PROPREMENT
+    // ⚠️ GUARANTEES 100% SO THE INTERFACE CLOSES CLEANLY
     if let Some(cb) = &progress_callback { cb.call1(py, (total,))?; }
 
     Ok(spectrum_list)
@@ -167,7 +167,7 @@ pub fn generate_splash_processing(
 
 
 #[cfg(test)]
-mod tests_pics_inutilisables {
+mod tests_unusable_peaks {
     use super::*;
     use crate::spectrum::Spectrum;
 
@@ -178,8 +178,8 @@ mod tests_pics_inutilisables {
     }
 
     #[test]
-    fn meme_splash_avec_ou_sans_pics_d_intensite_nulle() {
-        // GNPS CCMSLIB00000001747 : le JSON a un pic à 0 que le MSP n'a pas
+    fn same_splash_with_or_without_zero_intensity_peaks() {
+        // GNPS CCMSLIB00000001747: the JSON has a peak at 0 that the MSP does not have
         let msp = [(100.1, 50.0), (150.2, 100.0), (200.3, 20.0)];
         let json = [(100.1, 50.0), (123.488281, 0.0), (150.2, 100.0), (200.3, 20.0)];
         let mut a = spec(&msp);
@@ -189,37 +189,37 @@ mod tests_pics_inutilisables {
         assert!(sa.is_some());
         assert_eq!(sa, sb);
         assert_eq!(b.peaks, msp.to_vec());
-        // Spectre sans pic utilisable : pas de SPLASH, pics vides (supprimé ensuite, motif « peaks list is empty »)
+        // Spectrum without a usable peak: no SPLASH, empty peaks (deleted later, reason "peaks list is empty")
         let mut c = spec(&[(100.0, 0.0), (f64::NAN, 5.0)]);
         assert_eq!(clean_peaks_and_splash(&mut c), None);
         assert!(c.peaks.is_empty());
     }
 
     #[test]
-    fn splash_identique_a_celui_de_mona() {
-        // Spectre réel MoNA022203 (2-Hydroxycyclohexane-1-carboxyl-CoA) : MoNA donne lui-même son SPLASH dans le
-        // fichier (« SPLASH=splash10-000i-0009400030-650e414c79d0b4a3cc98 »). Référence indépendante de FragHub.
+    fn splash_identical_to_mona() {
+        // Real MoNA022203 spectrum (2-Hydroxycyclohexane-1-carboxyl-CoA): MoNA itself gives its SPLASH in the
+        // file ("SPLASH=splash10-000i-0009400030-650e414c79d0b4a3cc98"). Reference independent of FragHub.
         let mut s = spec(&[(894.19057, 40.040040), (387.19482, 100.0), (428.03724, 45.045045), (508.00357, 5.005005),
                            (467.16115, 5.005005), (485.17171, 5.005005), (285.12673, 5.005005), (136.06232, 5.005005)]);
         assert_eq!(clean_peaks_and_splash(&mut s).as_deref(), Some("splash10-000i-0009400030-650e414c79d0b4a3cc98"));
-        // MoNA022998 (même fichier) : « SPLASH=splash10-0006-3000490000-6f61dc84e787f971cf98 »
+        // MoNA022998 (same file): "SPLASH=splash10-0006-3000490000-6f61dc84e787f971cf98"
         let mut s = spec(&[(1049.20589, 40.040040), (542.21014, 100.0), (428.03724, 45.045045), (508.00357, 5.005005),
                            (622.17647, 5.005005), (640.18704, 5.005005), (440.14206, 5.005005), (136.06232, 5.005005)]);
         assert_eq!(clean_peaks_and_splash(&mut s).as_deref(), Some("splash10-0006-3000490000-6f61dc84e787f971cf98"));
-        // L'ordre des pics et l'échelle des intensités ne changent pas le SPLASH
+        // The order of the peaks and the intensity scale do not change the SPLASH
         let mut a = spec(&[(100.1, 50.0), (150.2, 100.0), (200.3, 20.0)]);
         let mut b = spec(&[(200.3, 2.0), (100.1, 5.0), (150.2, 10.0)]);
         assert_eq!(clean_peaks_and_splash(&mut a), clean_peaks_and_splash(&mut b));
     }
 
     #[test]
-    fn splash_d_une_liste_de_pics_nettoyee() {
-        // Même résultat que le calcul fait à la lecture, sur les mêmes pics ; liste vide : pas de SPLASH
+    fn splash_of_a_cleaned_peak_list() {
+        // Same result as the computation done at reading time, on the same peaks; empty list: no SPLASH
         let peaks = [(100.1, 50.0), (150.2, 100.0), (200.3, 20.0)];
         let mut s = spec(&peaks);
         assert_eq!(splash_of_peaks(&peaks), clean_peaks_and_splash(&mut s));
         assert_eq!(splash_of_peaks(&[]), None);
-        // Un pic retiré par un filtre : le SPLASH change (c'est pourquoi il est recalculé après le nettoyage)
+        // A peak removed by a filter: the SPLASH changes (which is why it is recomputed after cleaning)
         assert_ne!(splash_of_peaks(&peaks), splash_of_peaks(&peaks[..2]));
     }
 }

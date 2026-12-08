@@ -1,10 +1,10 @@
 // src/writers/mod.rs
-//! Écriture des fichiers de sortie de FragHub, un fichier par format :
-//! - `csv_writer.rs`  : fichiers CSV (CSV/POS, CSV/NEG) ;
-//! - `json_writer.rs` : fichiers JSON (JSON/POS, JSON/NEG) ;
-//! - `msp_writer.rs`  : fichiers MSP (MSP/POS, MSP/NEG), texte de chaque spectre fabriqué par spectra_to_msp.rs ;
-//! - `mzspeclib_sender.rs` : fichiers mzSpecLib (mzSpecLib/POS, mzSpecLib/NEG) : les spectres sont envoyés par
-//!   paquets au Python (scripts/mzspeclib_converter.py), qui les écrit avec la bibliothèque mzspeclib.
+//! Writing of the FragHub output files, one file per format:
+//! - `csv_writer.rs`  : CSV files (CSV/POS, CSV/NEG);
+//! - `json_writer.rs` : JSON files (JSON/POS, JSON/NEG);
+//! - `msp_writer.rs`  : MSP files (MSP/POS, MSP/NEG), text of each spectrum built by spectra_to_msp.rs;
+//! - `mzspeclib_sender.rs` : mzSpecLib files (mzSpecLib/POS, mzSpecLib/NEG): the spectra are sent in
+//!   batches to Python (scripts/mzspeclib_converter.py), which writes them with the mzspeclib library.
 
 mod csv_writer;
 mod json_writer;
@@ -17,30 +17,30 @@ pub use msp_writer::writting_msp_processing;
 pub use mzspeclib_sender::sending_mzspeclib_processing;
 
 // ---------------------------------------------------------------------------------------------
-// Écriture d'un fichier CSV ou JSON : mise en forme EN PARALLÈLE, écriture DANS L'ORDRE.
+// Writing a CSV or JSON file: formatting IN PARALLEL, writing IN ORDER.
 //
-// Avant, chaque fichier était écrit par un seul thread (le parallélisme se faisait fichier par
-// fichier) : POS_LC, qui contient l'essentiel des spectres, occupait un seul cœur pendant que les
-// autres attendaient. Maintenant, les spectres d'un fichier sont découpés en paquets ; chaque paquet
-// est mis en forme par un thread dans un tampon mémoire, puis les tampons sont écrits dans l'ordre.
-// La mise en forme d'une ligne est EXACTEMENT celle d'avant (mêmes fonctions) : fichiers identiques.
+// Before, each file was written by a single thread (parallelism was done file by
+// file): POS_LC, which holds most of the spectra, kept a single core busy while the
+// others waited. Now the spectra of a file are split into batches; each batch
+// is formatted by a thread into a memory buffer, then the buffers are written in order.
+// The formatting of a row is EXACTLY the former one (same functions): identical files.
 // ---------------------------------------------------------------------------------------------
 
-/// Nombre de spectres mis en forme par paquet (un paquet = une tâche pour un thread).
+/// Number of spectra formatted per batch (one batch = one task for a thread).
 pub(super) const WRITE_CHUNK: usize = 2000;
-/// Nombre de paquets mis en forme avant d'écrire sur le disque (limite la mémoire utilisée).
+/// Number of batches formatted before writing to disk (limits the memory used).
 pub(super) const WRITE_CHUNKS_PER_ROUND: usize = 64;
 
-/// Jeu de spectres de test commun aux tests des différents formats.
+/// Test spectrum set shared by the tests of the different formats.
 #[cfg(test)]
 pub(crate) mod test_data {
     use crate::spectrum::Spectrum;
     use std::collections::HashMap;
     use std::fs;
 
-    pub(crate) fn jeu(n: usize, graine: u64) -> (Vec<String>, Vec<Spectrum>) {
+    pub(crate) fn dataset(n: usize, seed: u64) -> (Vec<String>, Vec<Spectrum>) {
         let cols: Vec<String> = ["NAME", "PRECURSORMZ", "MSLEVEL", "RT", "COMMENT", "SMILES", "NUM PEAKS", "PEAKS_LIST", "TREE_X"].iter().map(|s| s.to_string()).collect();
-        let mut x = graine;
+        let mut x = seed;
         let mut rnd = || { x ^= x << 13; x ^= x >> 7; x ^= x << 17; x };
         let mut specs = Vec::new();
         for i in 0..n {
@@ -55,7 +55,7 @@ pub(crate) mod test_data {
             let peaks: Vec<(f64, f64)> = (0..np).map(|k| (50.0 + k as f64 * 13.371 + (rnd() % 1000) as f64 / 1e4, (rnd() % 1000) as f64 / 999.0)).collect();
             m.insert("NUM PEAKS".into(), np.to_string());
             if i % 6 == 0 && np > 0 {
-                // pics annotés de novo (format avec formules)
+                // de novo annotated peaks (format with formulas)
                 m.insert("PEAKS_LIST".into(), peaks.iter().map(|p| format!("{} {} C2H3O+", p.0, p.1)).collect::<Vec<_>>().join("\n"));
             } else if i % 6 == 1 {
                 m.insert("PEAKS_LIST".into(), peaks.iter().map(|p| format!("{:.8} {:.8}", p.0, p.1)).collect::<Vec<_>>().join("\n"));
@@ -65,8 +65,8 @@ pub(crate) mod test_data {
         (cols, specs)
     }
 
-    pub(crate) fn dossier(nom: &str) -> std::path::PathBuf {
-        let d = std::env::temp_dir().join(format!("fraghub_writers_{}_{}", nom, std::process::id()));
+    pub(crate) fn test_dir(name: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("fraghub_writers_{}_{}", name, std::process::id()));
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
         d

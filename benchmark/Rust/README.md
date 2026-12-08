@@ -29,6 +29,8 @@ $env:FRAGHUB_PERF_LABEL = "rust-gnps"
 .venv\Scripts\python scripts\FragHub.py --cli --input_directory <path>\ALL_GNPS.json --output_directory <path>\OUT_BENCH_RUST --reset_updates yes --mzspeclib_json no --write_perf_logs yes
 ```
 
+The performance log (`--write_perf_logs`, `scripts/perf_log.py`) is disabled in the released version: its calls are commented out in `scripts/FragHub.py` (marked `PERF_LOG`). Uncomment them to run this benchmark again.
+
 ### Per-task detail
 
 | # | Step | Task | Items | Unit | Done | Start (s) | Duration (s) | RSS end (MB) | RSS max (MB) | CPU cores |

@@ -2,12 +2,12 @@ use pyo3::prelude::*;
 use rayon::prelude::*;
 use crate::spectrum::Spectrum;
 
-/// Remplace toutes les valeurs vides des métadonnées par "NOT FOUND".
+/// Replaces all empty metadata values with "NOT FOUND".
 ///
-/// Pour un développeur Python : Observez `iter_mut()` et `values_mut()`.
-/// En Rust, on doit demander explicitement la permission de modifier (mut) des valeurs.
-/// Le `*val = ...` déréférence le pointeur vers la valeur pour y écrire "NOT FOUND"
-/// directement dans la mémoire, sans avoir à créer un nouveau dictionnaire ni perdre de temps.
+/// For a Python developer: Note `iter_mut()` and `values_mut()`.
+/// In Rust, permission to modify (mut) values must be requested explicitly.
+/// `*val = ...` dereferences the pointer to the value to write "NOT FOUND"
+/// directly into memory, without creating a new dictionary or wasting time.
 pub fn normalize_to_not_found_processing(
     _py: Python,
     mut spectrum_list: Vec<Spectrum>,
@@ -30,7 +30,7 @@ mod tests {
     use crate::loaders::test_support::with_py;
 
     #[test]
-    fn valeurs_vides_ecrites_not_found() {
+    fn empty_values_written_not_found() {
         let mut s = Spectrum::default();
         s.metadata.insert("NAME".into(), "Caffeine".into());
         s.metadata.insert("RT".into(), "".into());

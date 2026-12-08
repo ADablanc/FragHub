@@ -1,17 +1,17 @@
-"""Écriture des fichiers mzSpecLib (format PSI, https://psidev.info/mzspeclib) de FragHub.
+"""Writing of FragHub's mzSpecLib files (PSI format, https://psidev.info/mzspeclib).
 
-Le moteur Rust envoie les spectres de chaque bibliothèque (POS_LC, NEG_LC...) par paquets à un objet
-`MzSpecLibSink` (writers/mzspeclib_sender.rs) : chaque spectre arrive sous la forme du texte JSON d'un spectre
-FragHub (mêmes noms de champs et mêmes valeurs que la sortie JSON). Ici :
-  - chaque champ FragHub est traduit en terme du vocabulaire PSI-MS (`to_spectrum`) ; un champ sans terme
-    adapté devient un attribut libre (MS:1003275 / MS:1003276) qui garde son nom FragHub ; un champ vide ou
-    « NOT FOUND » n'est pas écrit ;
-  - l'objet est mis en forme par la bibliothèque `mzspeclib` (JSONSpectralLibraryWriter), en parallèle sur
-    tous les cœurs ; les paquets sont recollés dans l'ordre d'arrivée ;
-  - le fichier obtenu est exactement celui qu'écrirait `mzspeclib` pour toute la bibliothèque d'un coup
-    (en-tête de bibliothèque compris), sans avoir tous les spectres en mémoire, à une correction près : une valeur
-    libre qui contient « | » reste entière (voir `_keep_whole_values`).
-Chaque terme a été vérifié avec le validateur de mzspeclib (vocabulaire PSI-MS 4.1.258).
+The Rust engine sends the spectra of each library (POS_LC, NEG_LC...) in batches to a
+`MzSpecLibSink` object (writers/mzspeclib_sender.rs): each spectrum arrives as the JSON text of a FragHub
+spectrum (same field names and same values as the JSON output). Here:
+  - each FragHub field is translated into a term of the PSI-MS vocabulary (`to_spectrum`); a field without a
+    suitable term becomes a free attribute (MS:1003275 / MS:1003276) that keeps its FragHub name; an empty or
+    "NOT FOUND" field is not written;
+  - the object is formatted by the `mzspeclib` library (JSONSpectralLibraryWriter), in parallel on
+    all cores; the batches are joined back in order of arrival;
+  - the resulting file is exactly the one `mzspeclib` would write for the whole library at once
+    (library header included), without holding all the spectra in memory, with one correction: a free
+    value that contains "|" stays whole (see `_keep_whole_values`).
+Each term was checked with the mzspeclib validator (PSI-MS vocabulary 4.1.258).
 """
 import collections
 import json
@@ -27,21 +27,21 @@ from mzspeclib.spectrum import Spectrum
 
 
 def _guard_output_file(path, append):
-    """Protection du dossier de sortie (output_guard.rs) : un fichier mzSpecLib remplacé ou complété est remis comme
-    avant si le run s'arrête ensuite. Importé ici, dans le processus principal seulement (les processus de
-    conversion n'ont pas à charger le moteur Rust). Absent (tests sans le moteur) : rien n'est noté."""
+    """Output folder protection (output_guard.rs): an mzSpecLib file that is replaced or extended is restored as
+    before if the run is then stopped. Imported here, in the main process only (the conversion
+    processes do not need to load the Rust engine). Missing (tests without the engine): nothing is recorded."""
     try:
         from fraghub_rust import guard_output_file
     except ImportError:  # pragma: no cover
         return
     guard_output_file(path, append)
-from mzspeclib.annotation import parse_annotation  # mzPAF (réexporté par mzspeclib)
+from mzspeclib.annotation import parse_annotation  # mzPAF (re-exported by mzspeclib)
 
 # ---------------------------------------------------------------------------------------------
-# Correspondance FragHub -> PSI-MS
+# FragHub -> PSI-MS mapping
 # ---------------------------------------------------------------------------------------------
 
-# Valeur absente : vide, « NOT FOUND » (normalize_to_not_found.rs), « NaN » (sortie JSON)
+# Missing value: empty, "NOT FOUND" (normalize_to_not_found.rs), "NaN" (JSON output)
 EMPTY = re.compile(r"^\s*(|nan|not found)\s*$", re.I)
 
 UNIT = "UO:0000000|unit"
@@ -53,7 +53,7 @@ MZ = "MS:1000040|m/z"
 OTHER_NAME = "MS:1003275|other attribute name"
 OTHER_VALUE = "MS:1003276|other attribute value"
 
-# Méthodes de fragmentation écrites par FragHub (normalize_collision_energy.rs)
+# Fragmentation methods written by FragHub (normalize_collision_energy.rs)
 DISSOCIATION = {
     "CID": "MS:1000133|collision-induced dissociation",
     "CAD": "MS:1000133|collision-induced dissociation",
@@ -71,7 +71,7 @@ DISSOCIATION = {
     "low-energy CID": "MS:1000433|low-energy collision-induced dissociation",
 }
 
-# Ionisations écrites par FragHub (normalize_ionization.rs)
+# Ionizations written by FragHub (normalize_ionization.rs)
 IONIZATION = {
     "ESI": "MS:1000073|electrospray ionization",
     "APCI": "MS:1000070|atmospheric pressure chemical ionization",
@@ -84,11 +84,11 @@ IONIZATION = {
 
 POLARITY = {"positive": "MS:1000130|positive scan", "negative": "MS:1000129|negative scan"}
 
-# Champs sans terme adapté dans le vocabulaire : attributs libres, dans cet ordre
-# (FILENAME, SPECTRUMID : les termes « source data file » et « external reference identifier » exigent un terme
-#  comme valeur ; FILEHASH : SHA-256 de la taille du fichier, pas de son contenu ; RESOLUTION : catégorie
-#  HIGH / LOW, pas une mesure ; INSTRUMENT, INSTRUMENTTYPE : termes du vocabulaire à trouver avec l'arbre des
-#  instruments)
+# Fields without a suitable term in the vocabulary: free attributes, in this order
+# (FILENAME, SPECTRUMID: the terms "source data file" and "external reference identifier" require a term
+#  as value; FILEHASH: SHA-256 of the file size, not of its content; RESOLUTION: HIGH / LOW
+#  category, not a measurement; INSTRUMENT, INSTRUMENTTYPE: vocabulary terms still to be found with the
+#  instrument tree)
 FREE_FIELDS = [
     "SPECTRUMID", "FILENAME", "DATABASE_NAME", "FILEHASH", "RESOLUTION", "SYNON", "INSTRUMENTTYPE", "INSTRUMENT",
     "ENTROPY", "CLASSYFIRE_SUPERCLASS", "CLASSYFIRE_CLASS", "CLASSYFIRE_SUBCLASS",
@@ -98,17 +98,17 @@ FREE_FIELDS = [
 _NUM = r"\d+(?:\.\d+)?"
 _ENERGY_SINGLE = re.compile(rf"({_NUM}) (eV|NCE)")
 _ENERGY_RAMP = re.compile(rf"Ramp ({_NUM})/({_NUM}) (eV|NCE)")
-# Charge écrite à la fin de l'adduit normalisé : "[M-H]-" -> -1, "[M+2H]2+" -> 2, "[M]+" -> 1,
-# "[M]+*" (ion radical, GC-EI) -> 1
+# Charge written at the end of the normalized adduct: "[M-H]-" -> -1, "[M+2H]2+" -> 2, "[M]+" -> 1,
+# "[M]+*" (radical ion, GC-EI) -> 1
 _ADDUCT_CHARGE = re.compile(r"\](\d*)([+-])\*?$")
-# Formule de novo d'un pic : formule de l'ion, signe (toujours « + » aujourd'hui), « / », écart en ppm
+# De novo formula of a peak: ion formula, sign (always "+" today), "/", deviation in ppm
 _DENOVO = re.compile(r"([A-Z][A-Za-z0-9]*)[+-]?/([+-]?\d+(?:\.\d+)?)")
-# Accession d'un terme de vocabulaire (« MS:1000133 », « UO:0000266 »)
+# Accession of a vocabulary term ("MS:1000133", "UO:0000266")
 _CURIE = re.compile(r"[A-Za-z]+:\d+")
 
 
 def _value(d, key):
-    """Valeur d'un champ FragHub, sous forme de texte ; None si elle est vide."""
+    """Value of a FragHub field, as text; None if it is empty."""
     v = d.get(key)
     if v is None:
         return None
@@ -124,7 +124,7 @@ def _float(s):
 
 
 def _add_free(obj, name, value):
-    """Attribut libre : nom FragHub + valeur, dans un même groupe."""
+    """Free attribute: FragHub name + value, in the same group."""
     group = obj.get_next_group_identifier()
     obj.add_attribute(OTHER_NAME, name, group)
     obj.add_attribute(OTHER_VALUE, value, group)
@@ -137,9 +137,9 @@ def _add_with_unit(obj, term, value, unit):
 
 
 def _add_energy(spectrum, text):
-    """Énergie de collision écrite par FragHub (normalize_collision_energy.rs). Le vocabulaire n'accepte que
-    l'électronvolt (collision energy) et le pourcentage (normalized collision energy) : toute autre écriture
-    (V, kV, sans unité, paliers, négative, CE0...) reste un attribut libre, telle quelle."""
+    """Collision energy written by FragHub (normalize_collision_energy.rs). The vocabulary only accepts
+    the electronvolt (collision energy) and the percentage (normalized collision energy): any other form
+    (V, kV, no unit, steps, negative, CE0...) stays a free attribute, as is."""
     m = _ENERGY_SINGLE.fullmatch(text)
     if m:
         if m.group(2) == "eV":
@@ -160,7 +160,7 @@ def _add_energy(spectrum, text):
 
 
 def adduct_charge(adduct):
-    """Charge lue à la fin de l'adduit normalisé par FragHub ; None si elle n'y est pas écrite."""
+    """Charge read at the end of the adduct normalized by FragHub; None if it is not written there."""
     m = _ADDUCT_CHARGE.search(adduct)
     if not m:
         return None
@@ -169,9 +169,9 @@ def adduct_charge(adduct):
 
 
 def denovo_annotation(text):
-    """Formule de novo d'un pic (de_novo_calculation.rs : « C2H3O+/1.23 » = formule de l'ion / écart en ppm)
-    -> annotation mzPAF « f{C2H3O}/1.23ppm ». Charge 1 sous-entendue ; en mzPAF la charge est écrite sans signe,
-    le signe vient de la polarité du spectre (scan polarity). Écriture non reconnue : pas d'annotation."""
+    """De novo formula of a peak (de_novo_calculation.rs: "C2H3O+/1.23" = ion formula / deviation in ppm)
+    -> mzPAF annotation "f{C2H3O}/1.23ppm". Charge 1 implied; in mzPAF the charge is written without a sign,
+    the sign comes from the spectrum polarity (scan polarity). Unrecognized form: no annotation."""
     m = _DENOVO.fullmatch(str(text).strip())
     if not m:
         return []
@@ -179,7 +179,7 @@ def denovo_annotation(text):
 
 
 def to_spectrum(d, key):
-    """Spectre FragHub (dict, noms et valeurs de la sortie JSON) -> objet mzSpecLib."""
+    """FragHub spectrum (dict, names and values of the JSON output) -> mzSpecLib object."""
     sp = Spectrum()
     sp.key = key
     v = _value(d, "NAME")
@@ -201,7 +201,7 @@ def to_spectrum(d, key):
         if v.isdigit():
             sp.add_attribute("MS:1000511|ms level", int(v))
         else:
-            _add_free(sp, "MSLEVEL", v)  # ex. "2-3"
+            _add_free(sp, "MSLEVEL", v)  # e.g. "2-3"
     v = _value(d, "PRECURSORMZ")
     if v:
         x = _float(v)
@@ -234,7 +234,7 @@ def to_spectrum(d, key):
     if v:
         x = _float(v)
         if x is not None:
-            _add_with_unit(sp, "MS:1000894|retention time", x, MINUTE)  # FragHub écrit le RT en minutes
+            _add_with_unit(sp, "MS:1000894|retention time", x, MINUTE)  # FragHub writes the RT in minutes
         else:
             _add_free(sp, "RT", v)
     v = _value(d, "COMMENT")
@@ -268,7 +268,7 @@ def to_spectrum(d, key):
                 _add_free(analyte, field, v)
     sp.add_analyte(analyte)
 
-    # Pics : m/z, intensité, et formule de novo éventuelle (3e valeur) en annotation mzPAF
+    # Peaks: m/z, intensity, and the optional de novo formula (3rd value) as an mzPAF annotation
     peaks = d.get("PEAKS_LIST") or []
     sp.peak_list = [[float(p[0]), float(p[1]), denovo_annotation(p[2]) if len(p) > 2 else [], []] for p in peaks]
     sp.add_attribute("MS:1003059|number of peaks", len(peaks))
@@ -276,15 +276,15 @@ def to_spectrum(d, key):
 
 
 # ---------------------------------------------------------------------------------------------
-# Mise en forme : exactement celle de JSONSpectralLibraryWriter (json.dump(buffer, indent=2, sort_keys=True))
+# Formatting: exactly that of JSONSpectralLibraryWriter (json.dump(buffer, indent=2, sort_keys=True))
 # ---------------------------------------------------------------------------------------------
 
 _SPECTRA_EMPTY = '"spectra": []'
-_ITEM_SEP = ",\n    "  # entre deux spectres du tableau "spectra" (niveau 2)
+_ITEM_SEP = ",\n    "  # between two spectra of the "spectra" array (level 2)
 
 
 def library_text_parts(name, version):
-    """En-tête et fin du fichier, autour des spectres : (avant le premier spectre, après le dernier)."""
+    """Header and end of the file, around the spectra: (before the first spectrum, after the last one)."""
     library = InMemorySpectrumLibrary(create_index=False)
     library.add_attribute("MS:1003186|library format version", "1.0")
     library.add_attribute("MS:1003188|library name", name)
@@ -309,9 +309,9 @@ class _NullHandle:
 
 
 def _keep_whole_values(attributes):
-    """Le writer de mzspeclib coupe toute valeur texte au premier « | » (« accession|nom » d'un terme) : une valeur
-    libre comme « Polyketides|Terpenoids » (NPClassifier) devenait l'accession « Polyketides » et la valeur
-    « Terpenoids ». La valeur est remise entière quand la partie gauche n'est pas une accession de terme."""
+    """The mzspeclib writer splits any text value at the first "|" ("accession|name" of a term): a free
+    value such as "Polyketides|Terpenoids" (NPClassifier) became the accession "Polyketides" and the value
+    "Terpenoids". The value is put back whole when the left part is not a term accession."""
     for a in attributes:
         acc = a.get("value_accession")
         if acc is not None and not _CURIE.fullmatch(str(acc)):
@@ -320,7 +320,7 @@ def _keep_whole_values(attributes):
 
 
 def spectrum_text(spectrum, writer):
-    """Texte JSON d'un spectre, déjà indenté pour le tableau "spectra"."""
+    """JSON text of a spectrum, already indented for the "spectra" array."""
     writer.write_spectrum(spectrum)
     payload = writer.buffer["spectra"].pop()
     _keep_whole_values(payload["attributes"])
@@ -329,7 +329,7 @@ def spectrum_text(spectrum, writer):
     return json.dumps(payload, indent=2, sort_keys=True).replace("\n", "\n    ")
 
 
-# --- Travail fait dans les processus parallèles --------------------------------------------------
+# --- Work done in the parallel processes ---------------------------------------------------------
 
 _worker_writer = None
 
@@ -337,8 +337,8 @@ _worker_writer = None
 def _worker_init():
     global _worker_writer
     warnings.simplefilter("ignore")
-    # Ctrl+C est géré par le processus principal (arrêt propre, src/stop.rs) : les processus de conversion
-    # l'ignorent, sinon ils s'arrêtaient en plein travail et bloquaient la conversion
+    # Ctrl+C is handled by the main process (clean stop, src/stop.rs): the conversion processes
+    # ignore it, otherwise they stopped in the middle of their work and blocked the conversion
     try:
         import signal
         signal.signal(signal.SIGINT, signal.SIG_IGN)
@@ -348,8 +348,8 @@ def _worker_init():
 
 
 def convert_batch(args):
-    """Convertit un paquet : (texte des spectres, nombre écrit, erreurs). Un spectre qui ne peut pas être
-    converti est signalé et laissé de côté ; les autres gardent leur numéro (clé)."""
+    """Converts a batch: (text of the spectra, number written, errors). A spectrum that cannot be
+    converted is reported and left out; the others keep their number (key)."""
     first_key, texts = args
     writer = _worker_writer if _worker_writer is not None else JSONSpectralLibraryWriter(_NullHandle())
     out, errors = [], []
@@ -357,21 +357,21 @@ def convert_batch(args):
         key = first_key + i
         try:
             out.append(spectrum_text(to_spectrum(json.loads(text), key), writer))
-        except Exception as e:  # noqa: BLE001 - un spectre fautif ne doit pas arrêter la bibliothèque
+        except Exception as e:  # noqa: BLE001 - a faulty spectrum must not stop the library
             writer.buffer["spectra"].clear()
-            errors.append(f"spectre {key} : {e}")
+            errors.append(f"spectrum {key}: {e}")
     return _ITEM_SEP.join(out), len(out), errors
 
 
 # ---------------------------------------------------------------------------------------------
-# Réception des spectres envoyés par Rust
+# Reception of the spectra sent by Rust
 # ---------------------------------------------------------------------------------------------
 
 _LAST_KEY = re.compile(rb'"name": "library spectrum key",\s*"value": (\d+)')
 
 
 def _last_key(path, size, tail_len):
-    """Clé du dernier spectre d'un fichier mzSpecLib déjà écrit (cherchée depuis la fin)."""
+    """Key of the last spectrum of an mzSpecLib file already written (searched from the end)."""
     with open(path, "rb") as f:
         window = 1 << 20
         while True:
@@ -387,10 +387,10 @@ def _last_key(path, size, tail_len):
 
 
 class MzSpecLibSink:
-    """Reçoit les spectres d'une bibliothèque après l'autre : begin(), add() par paquet, end().
-    Les paquets sont convertis en parallèle ; au plus `max_pending` paquets attendent à la fois.
-    Le fichier est écrit à côté (« .part ») puis mis en place à la fin : un arrêt en cours de route ne laisse
-    ni fichier incomplet ni fichier précédent abîmé."""
+    """Receives the spectra of one library after another: begin(), add() per batch, end().
+    The batches are converted in parallel; at most `max_pending` batches wait at a time.
+    The file is written alongside (".part") then moved into place at the end: a stop midway leaves
+    neither an incomplete file nor a damaged previous file."""
 
     def __init__(self, workers=None, progress_cb=None):
         self.workers = workers or max(1, multiprocessing.cpu_count() - 1)
@@ -412,7 +412,7 @@ class MzSpecLibSink:
             try:
                 self.pool = multiprocessing.Pool(processes=self.workers, initializer=_worker_init)
             except Exception as e:  # noqa: BLE001
-                print(f"[mzSpecLib] Conversion parallèle impossible ({e}) : conversion dans ce processus.")
+                print(f"[mzSpecLib] Parallel conversion impossible ({e}): converting in this process.")
                 self.pool = False
                 _worker_init()
 
@@ -429,15 +429,15 @@ class MzSpecLibSink:
                 same_tail = f.read() == self.tail.encode("ascii")
             last = _last_key(path, size, len(self.tail)) if same_tail else None
             if last is not None:
-                # Mise à jour : les nouveaux spectres sont ajoutés à la suite, avec les clés suivantes
+                # Update: the new spectra are appended, with the following keys
                 self.append_mode = True
                 self.next_key = last + 1
             elif size == len(self.empty_text) and open(path, "rb").read() == self.empty_text.encode("ascii"):
-                pass  # bibliothèque existante sans spectre : réécrite, rien n'est perdu
+                pass  # existing library without spectra: rewritten, nothing is lost
             else:
-                print(f"[mzSpecLib] {os.path.basename(path)} : fichier existant d'un autre format, réécrit "
-                      f"avec les seuls nouveaux spectres (relancer avec la remise à zéro des mises à jour pour "
-                      f"tout réécrire).")
+                print(f"[mzSpecLib] {os.path.basename(path)}: existing file in another format, rewritten "
+                      f"with the new spectra only (run again with the updates reset to "
+                      f"rewrite everything).")
         self.part = open(path + ".part", "w", encoding="ascii", newline="\n")
         self.first = True
 
@@ -454,7 +454,7 @@ class MzSpecLibSink:
     def _write(self, result):
         text, n, errors = result
         for e in errors:
-            print(f"[mzSpecLib] Spectre ignoré dans {os.path.basename(self.path)} ({e})")
+            print(f"[mzSpecLib] Spectrum skipped in {os.path.basename(self.path)} ({e})")
         self.skipped += len(errors)
         if n:
             if not self.first or self.append_mode:
@@ -469,7 +469,7 @@ class MzSpecLibSink:
         self.part.close()
         part_path = self.path + ".part"
         if self.append_mode:
-            # Fin du fichier existant retirée, nouveaux spectres ajoutés, fin remise
+            # End of the existing file removed, new spectra added, end put back
             if self.written:
                 _guard_output_file(self.path, True)
                 with open(self.path, "r+b") as out:
@@ -496,11 +496,11 @@ class MzSpecLibSink:
             _guard_output_file(self.path, False)
             os.replace(final_tmp, self.path)
         if self.skipped:
-            print(f"[mzSpecLib] {self.skipped} spectre(s) ignoré(s) dans {os.path.basename(self.path)}.")
+            print(f"[mzSpecLib] {self.skipped} spectrum(s) skipped in {os.path.basename(self.path)}.")
         self._reset()
 
     def abort(self):
-        """Arrêt demandé : rien n'est écrit, le fichier précédent (mise à jour) reste tel quel."""
+        """Stop requested: nothing is written, the previous file (update) stays as it is."""
         self.pending.clear()
         if self.part is not None and not self.part.closed:
             self.part.close()

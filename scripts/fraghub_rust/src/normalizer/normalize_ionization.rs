@@ -1,22 +1,22 @@
 // src/normalizer/normalize_ionization.rs
 use std::collections::HashMap;
 
-/// Normalise le mode d'ionisation en lisant IONIZATION, puis INSTRUMENTTYPE, puis IONMODE.
+/// Normalizes the ionization mode by reading IONIZATION, then INSTRUMENTTYPE, then IONMODE.
 ///
-/// Pour un développeur Python : Cette fonction illustre le "Pattern Matching" avec `if let`.
-/// C'est une façon très élégante de dire "Si ça contient quelque chose, extrait-le et exécute ce bloc".
+/// For a Python developer: This function illustrates "Pattern Matching" with `if let`.
+/// It is a very elegant way of saying "If this contains something, extract it and run this block".
 ///
 /// # Arguments
-/// * `metadata_dict` (HashMap<String, String>) : Le dictionnaire des métadonnées du spectre.
+/// * `metadata_dict` (HashMap<String, String>): The spectrum metadata dictionary.
 ///
 /// # Returns
-/// * `HashMap<String, String>` : Le dictionnaire avec l'ionisation standardisée.
+/// * `HashMap<String, String>`: The dictionary with the standardized ionization.
 pub fn normalize_ionization(mut metadata_dict: HashMap<String, String>) -> HashMap<String, String> {
     let mut found_mode: Option<String> = None;
 
-    // Valeur d'origine gardée pour la recherche d'instrument (étape suivante), qui ne verrait sinon que la
-    // valeur réécrite : GNPS JSON "Ion_Source: LC-ESI" devenait "ESI", le LC était perdu ("ESI-FT" au lieu
-    // de "LC-ESI-FT" comme le MSP GNPS). Clé interne INSTRUMENT_HINTS, jamais écrite.
+    // Original value kept for the instrument search (next step), which would otherwise only see the
+    // rewritten value: GNPS JSON "Ion_Source: LC-ESI" became "ESI", the LC was lost ("ESI-FT" instead
+    // of "LC-ESI-FT" as in the GNPS MSP). Internal key INSTRUMENT_HINTS, never written.
     if let Some(raw) = metadata_dict.get("IONIZATION").map(|s| s.trim().to_string()) {
         if !raw.is_empty() {
             let e = metadata_dict.entry(crate::globals_vars::INSTRUMENT_HINTS_KEY.to_string()).or_default();
@@ -25,20 +25,20 @@ pub fn normalize_ionization(mut metadata_dict: HashMap<String, String>) -> HashM
         }
     }
 
-    // 1. Chercher d'abord dans IONIZATION
-    // On extrait la valeur. Si elle n'existe pas, le bloc est ignoré sans générer d'erreur KeyError.
+    // 1. Look in IONIZATION first
+    // Extract the value. If it does not exist, the block is skipped without raising a KeyError.
     if let Some(ion) = metadata_dict.get("IONIZATION") {
         if let Some(caps) = crate::globals_vars::IONIZATION_MODE_PATTERN.captures(ion) {
-            // Les groupes de l'expression régulière (capture) retournent aussi des Option.
+            // Regular expression (capture) groups also return Options.
             if let Some(m) = caps.get(1) {
-                // On met en majuscules pour garantir la correction (ex: "apci" -> "APCI").
+                // Upper-case it to guarantee the correction (e.g. "apci" -> "APCI").
                 found_mode = Some(m.as_str().to_uppercase());
             }
         }
     }
 
-    // 2. Si rien n'est trouvé, chercher dans INSTRUMENTTYPE
-    // `.is_none()` équivaut à `found_mode is None` en Python.
+    // 2. If nothing was found, look in INSTRUMENTTYPE
+    // `.is_none()` is equivalent to `found_mode is None` in Python.
     if found_mode.is_none() {
         if let Some(inst) = metadata_dict.get("INSTRUMENTTYPE") {
             if let Some(caps) = crate::globals_vars::IONIZATION_MODE_PATTERN.captures(inst) {
@@ -49,8 +49,8 @@ pub fn normalize_ionization(mut metadata_dict: HashMap<String, String>) -> HashM
         }
     }
 
-    // 3. Sinon, dans IONMODE : MoNA range parfois la source d'ions dans « ionization mode » (« ESI »), relié à
-    //    IONMODE ; le mode positif / négatif est alors déduit plus loin de l'adduit, mais l'ESI était perdu
+    // 3. Otherwise, in IONMODE: MoNA sometimes stores the ion source in "ionization mode" ("ESI"), mapped to
+    //    IONMODE; the positive / negative mode is then deduced later from the adduct, but the ESI was lost
     if found_mode.is_none() {
         if let Some(mode) = metadata_dict.get("IONMODE") {
             if let Some(caps) = crate::globals_vars::IONIZATION_MODE_PATTERN.captures(mode) {
@@ -61,16 +61,16 @@ pub fn normalize_ionization(mut metadata_dict: HashMap<String, String>) -> HashM
         }
     }
 
-    // 4. Application et correction
-    // `mut mode` permet de modifier la variable locale `mode` extraite du `Some()`.
+    // 4. Apply and correct
+    // `mut mode` allows modifying the local variable `mode` extracted from `Some()`.
     if let Some(mut mode) = found_mode {
-        // Correction de la faute de frappe commune "ACPI" au lieu de "APCI"
+        // Fix the common typo "ACPI" instead of "APCI"
         if mode == "ACPI" {
-            mode = "APCI".to_string(); // Doit être une String, pas un &str
+            mode = "APCI".to_string(); // Must be a String, not a &str
         }
         metadata_dict.insert("IONIZATION".to_string(), mode);
     } else {
-        // S'il n'y avait rien, on s'assure que le champ existe et est vide.
+        // If there was nothing, make sure the field exists and is empty.
         metadata_dict.insert("IONIZATION".to_string(), String::new());
     }
 
@@ -82,18 +82,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ionisation_d_origine_gardee_pour_l_instrument() {
-        // GNPS JSON : "Ion_Source: LC-ESI" -> IONIZATION "ESI", mais "LC-ESI" reste visible pour l'instrument
+    fn original_ionization_kept_for_the_instrument() {
+        // GNPS JSON: "Ion_Source: LC-ESI" -> IONIZATION "ESI", but "LC-ESI" stays visible for the instrument
         let m: HashMap<String, String> = [("IONIZATION".to_string(), "LC-ESI".to_string()),
             (crate::globals_vars::INSTRUMENT_HINTS_KEY.to_string(), "".to_string())].into_iter().collect();
         let m = normalize_ionization(m);
         assert_eq!(m["IONIZATION"], "ESI");
         assert_eq!(m[crate::globals_vars::INSTRUMENT_HINTS_KEY], "LC-ESI");
-        // Indices déjà présents : mis bout à bout
+        // Hints already present: concatenated
         let m: HashMap<String, String> = [("IONIZATION".to_string(), "LC-ESI".to_string()),
             (crate::globals_vars::INSTRUMENT_HINTS_KEY.to_string(), "Triple_Quad".to_string())].into_iter().collect();
         assert_eq!(normalize_ionization(m)[crate::globals_vars::INSTRUMENT_HINTS_KEY], "Triple_Quad LC-ESI");
-        // Pas d'ionisation : pas d'indice ajouté
+        // No ionization: no hint added
         let m: HashMap<String, String> = [("INSTRUMENTTYPE".to_string(), "LC-ESI-QTOF".to_string())].into_iter().collect();
         let m = normalize_ionization(m);
         assert_eq!(m["IONIZATION"], "ESI");
@@ -101,14 +101,14 @@ mod tests {
     }
 
     #[test]
-    fn ionisation_lue_dans_le_mode_d_ionisation() {
-        // MoNA : « ionization mode: ESI » (relié à IONMODE), pas d'autre champ d'ionisation
+    fn ionization_read_from_ionization_mode() {
+        // MoNA: "ionization mode: ESI" (mapped to IONMODE), no other ionization field
         let m: HashMap<String, String> = [("IONMODE".to_string(), "ESI".to_string())].into_iter().collect();
         assert_eq!(normalize_ionization(m)["IONIZATION"], "ESI");
-        // Un vrai mode d'ionisation ne donne rien
+        // A real ionization mode gives nothing
         let m: HashMap<String, String> = [("IONMODE".to_string(), "Positive".to_string())].into_iter().collect();
         assert_eq!(normalize_ionization(m)["IONIZATION"], "");
-        // IONIZATION ou INSTRUMENTTYPE gardent la priorité
+        // IONIZATION or INSTRUMENTTYPE keep priority
         let m: HashMap<String, String> = [("IONMODE".to_string(), "ESI".to_string()),
             ("INSTRUMENTTYPE".to_string(), "LC-APCI-QTOF".to_string())].into_iter().collect();
         assert_eq!(normalize_ionization(m)["IONIZATION"], "APCI");

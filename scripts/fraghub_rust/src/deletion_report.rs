@@ -1,11 +1,11 @@
 // src/deletion_report.rs
 
-/// Structure permettant de compter les raisons de suppression des spectres invalides.
+/// Structure counting the deletion reasons of invalid spectra.
 ///
-/// Pour un développeur Python : Au lieu de trimballer un dictionnaire pour les compteurs
-/// (ce qui obligerait à hasher des clés à chaque incrémentation, ralentissant le programme),
-/// on définit une structure fortement typée avec des compteurs de type `usize` (entiers positifs liés à l'architecture).
-/// `Default` permet d'initialiser tous ces compteurs à zéro automatiquement lors de la création.
+/// For a Python developer: instead of carrying a dictionary around for the counters
+/// (which would require hashing keys at each increment, slowing the program down),
+/// a strongly typed structure is defined with `usize` counters (non-negative integers tied to the architecture).
+/// `Default` initializes all these counters to zero automatically on creation.
 #[derive(Clone, Default, Debug)]
 pub struct DeletionReport {
     pub duplicatas_removed: usize,

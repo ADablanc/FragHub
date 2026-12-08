@@ -1,5 +1,5 @@
 // src/loaders/msp_loader.rs
-//! Lecture des fichiers MSP.
+//! Reads MSP files.
 use pyo3::prelude::*;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
@@ -10,23 +10,23 @@ use once_cell::sync::Lazy;
 
 use super::generate_file_hash;
 
-/// Ligne de pic : deux nombres séparés par des espaces, une tabulation ou « : » (suivis éventuellement d'une
-/// annotation ou d'autres pics au format NIST).
+/// Peak line: two numbers separated by spaces, a tab or ":" (possibly followed by an
+/// annotation or other peaks in NIST format).
 static PEAK_LINE: Lazy<Regex> = Lazy::new(|| Regex::new(r"^-?\d+(?:[.,]\d+)?(?:[Ee][+-]?\d+)?(?:[ \t]+|:)-?\d+").unwrap());
 
-/// Regroupe les blocs de lignes (séparés par des lignes vides) en spectres.
+/// Groups the blocks of lines (separated by empty lines) into spectra.
 ///
-/// Un bloc qui ne contient QUE des lignes de pics est la suite du spectre précédent : certains fichiers
-/// (ex. MoNA, MoNA_0015754) mettent une ligne vide entre les pics. Avant, le spectre s'arrêtait à la première
-/// ligne vide (il perdait ses autres pics) et chaque pic suivant devenait un faux spectre, rejeté. Un fichier
-/// sans ce défaut donne exactement les mêmes spectres qu'avant.
+/// A block that contains ONLY peak lines is the continuation of the previous spectrum: some files
+/// (e.g. MoNA, MoNA_0015754) put an empty line between peaks. Previously, the spectrum stopped at the first
+/// empty line (losing its other peaks) and each following peak became a bogus spectrum, rejected. A file
+/// without this defect gives exactly the same spectra as before.
 #[derive(Default)]
 struct BlockJoiner {
     pending: String,
 }
 
 impl BlockJoiner {
-    /// Reçoit le bloc qui vient de finir (et le vide) ; renvoie le spectre précédent s'il est terminé.
+    /// Receives the block that just ended (and empties it); returns the previous spectrum if it is complete.
     fn push(&mut self, body: &mut String) -> Option<String> {
         if body.is_empty() {
             return None;
@@ -43,7 +43,7 @@ impl BlockJoiner {
         done
     }
 
-    /// Dernier spectre du fichier.
+    /// Last spectrum of the file.
     fn finish(self) -> Option<String> {
         (!self.pending.is_empty()).then_some(self.pending)
     }
@@ -52,14 +52,14 @@ impl BlockJoiner {
 // ----------------------------------------------------------------------
 // MSP FORMAT
 // ----------------------------------------------------------------------
-/// Assemble le texte final d'un spectre MSP : en-tête FILENAME/FILEHASH + lignes du spectre.
+/// Builds the final text of an MSP spectrum: FILENAME/FILEHASH header + spectrum lines.
 ///
-/// Ancienne méthode : on écrivait "FILENAME: <nom>\n<lignes>\n", puis une regex remplaçait cette
-/// première ligne par `replacement`, puis `trim_end()`. Comme la première ligne est toujours celle
-/// qu'on vient d'écrire, on peut écrire `replacement` directement : même texte, sans parcourir
-/// tout le spectre ni le recopier trois fois.
-/// Exception : si le nom contient '$' (interprété par Regex::replace comme un groupe de capture)
-/// ou un retour à la ligne, on garde l'ancienne méthode pour obtenir exactement le même texte.
+/// Old method: "FILENAME: <name>\n<lines>\n" was written, then a regex replaced that
+/// first line with `replacement`, then `trim_end()`. Since the first line is always the one
+/// just written, `replacement` can be written directly: same text, without scanning
+/// the whole spectrum or copying it three times.
+/// Exception: if the name contains '$' (interpreted by Regex::replace as a capture group)
+/// or a line break, the old method is kept to get exactly the same text.
 fn assemble_msp_spectrum(filename: &str, replacement: &str, re: &Regex, body: &str) -> String {
     if filename.contains('$') || filename.contains('\n') {
         let spectrum = format!("FILENAME: {}\n{}\n", filename, body);
@@ -78,14 +78,14 @@ fn assemble_msp_spectrum(filename: &str, replacement: &str, re: &Regex, body: &s
 ///
 /// # Arguments
 /// * `py` (Python) : Token PyO3.
-/// * `msp_file_path` (&str) : Le chemin vers le fichier MSP.
-/// * `progress_callback` (Option<PyObject>) : Callback pour la progression en octets lus.
-/// * `total_items_callback` (Option<PyObject>) : Callback pour la taille totale en octets.
-/// * `prefix_callback` (Option<PyObject>) : Callback du préfixe.
-/// * `item_type_callback` (Option<PyObject>) : Callback du type d'élément ("bytes").
+/// * `msp_file_path` (&str) : Path to the MSP file.
+/// * `progress_callback` (Option<PyObject>) : Callback for progress in bytes read.
+/// * `total_items_callback` (Option<PyObject>) : Callback for the total size in bytes.
+/// * `prefix_callback` (Option<PyObject>) : Prefix callback.
+/// * `item_type_callback` (Option<PyObject>) : Item type callback ("bytes").
 ///
 /// # Returns
-/// * `PyResult<Vec<String>>` : Une liste de spectres bruts sous forme de chaînes de caractères.
+/// * `PyResult<Vec<String>>` : A list of raw spectra as strings.
 pub fn load_spectrum_list_from_msp(
     py: Python,
     msp_file_path: &str,
@@ -99,7 +99,7 @@ pub fn load_spectrum_list_from_msp(
     let filename = path.file_name().unwrap_or_default().to_string_lossy().to_string();
 
     let total_bytes = std::fs::metadata(msp_file_path).map(|m| m.len()).unwrap_or(0);
-    // Progression en octets : l'interface et la ligne de commande l'affichent en MB / GB et MB/s / GB/s
+    // Progress in bytes: the interface and the command line show it in MB / GB and MB/s / GB/s
     let total_size = std::cmp::max(1, total_bytes);
 
     if let Some(cb) = &total_items_callback { let _ = cb.call1(py, (total_size, 0)); }
@@ -109,7 +109,7 @@ pub fn load_spectrum_list_from_msp(
     let file = File::open(msp_file_path)?;
     let mut reader = BufReader::with_capacity(1024 * 1024 * 4, file);
     let mut spectrum_list = Vec::new();
-    // Lignes du spectre en cours, déjà séparées par "\n" (avant : une String par ligne puis join)
+    // Lines of the current spectrum, already separated by "\n" (previously: one String per line, then join)
     let mut body = String::with_capacity(16 * 1024);
     let mut total_consumed: u64 = 0;
     let mut last_update = Instant::now();
@@ -120,7 +120,7 @@ pub fn load_spectrum_list_from_msp(
     let mut line = String::with_capacity(1024);
     let mut joiner = BlockJoiner::default();
     loop {
-        crate::stop::check()?; // arrêt demandé (stop.rs)
+        crate::stop::check()?; // stop requested (stop.rs)
         line.clear();
         let bytes_read = reader.read_line(&mut line)?;
         if bytes_read == 0 { break; }
@@ -166,7 +166,7 @@ mod tests {
     use super::BlockJoiner;
     use regex::Regex;
 
-    /// Découpe un texte MSP comme le lecteur (lignes vides = fin de bloc), avec regroupement des blocs.
+    /// Splits an MSP text like the reader does (empty lines = end of block), with block grouping.
     fn spectra(text: &str) -> Vec<String> {
         let mut out = Vec::new();
         let mut j = BlockJoiner::default();
@@ -186,29 +186,29 @@ mod tests {
     }
 
     #[test]
-    fn pics_separes_par_des_lignes_vides_rattaches_au_spectre() {
-        // Cas réel du MSP MoNA (MoNA_0015754) : une ligne vide entre chaque pic
+    fn peaks_separated_by_empty_lines_attached_to_spectrum() {
+        // Real case from the MoNA MSP (MoNA_0015754): an empty line between each peak
         let t = "Name: A\nDB#: MoNA_0015754\nNum Peaks: 3\n147.0706 1.409837\n\n148.0828 3.317018\n\n172.0348 1.410634\n\nName: B\nNum Peaks: 1\n100 1\n";
         assert_eq!(spectra(t), vec![
             "Name: A\nDB#: MoNA_0015754\nNum Peaks: 3\n147.0706 1.409837\n148.0828 3.317018\n172.0348 1.410634".to_string(),
             "Name: B\nNum Peaks: 1\n100 1".to_string(),
         ]);
-        // Métadonnées puis pics après une ligne vide
+        // Metadata, then peaks after an empty line
         assert_eq!(spectra("Name: C\nNum Peaks: 2\n\n85 999; 86 23;\n87\t5 \"ann\"\n"),
                    vec!["Name: C\nNum Peaks: 2\n85 999; 86 23;\n87\t5 \"ann\"".to_string()]);
     }
 
     #[test]
-    fn fichier_sans_ce_defaut_inchange() {
+    fn file_without_this_defect_unchanged() {
         let t = "Name: A\nNum Peaks: 1\n100 1\n\n\nName: B\nComments: \"x=1\"\nNum Peaks: 2\n100 1\n101 2\n\nName: C\n50 2\n";
         assert_eq!(spectra(t), vec!["Name: A\nNum Peaks: 1\n100 1".to_string(),
             "Name: B\nComments: \"x=1\"\nNum Peaks: 2\n100 1\n101 2".to_string(), "Name: C\n50 2".to_string()]);
-        // Un bloc de pics en tête de fichier (rien avant) reste un bloc à part
+        // A block of peaks at the start of the file (nothing before) stays a separate block
         assert_eq!(spectra("100 1\n\nName: A\n100 1\n"), vec!["100 1".to_string(), "Name: A\n100 1".to_string()]);
     }
 
-    /// Copie exacte de l'ancien assemblage (buffer de lignes + join + regex + trim_end).
-    fn ancien(filename: &str, file_hash: &str, lines: &[&str]) -> String {
+    /// Exact copy of the old assembly (line buffer + join + regex + trim_end).
+    fn old_assembly(filename: &str, file_hash: &str, lines: &[&str]) -> String {
         let re = Regex::new(r"(?i)FILENAME: .*\n").unwrap();
         let replacement = format!("FILENAME: {}\nFILEHASH: {}\n", filename, file_hash);
         let mut buffer = vec![format!("FILENAME: {}", filename)];
@@ -221,23 +221,23 @@ mod tests {
     }
 
     #[test]
-    fn assemblage_identique_a_l_ancien() {
+    fn assembly_identical_to_old() {
         let re = Regex::new(r"(?i)FILENAME: .*\n").unwrap();
-        let noms = ["MoNA-export-LC-MS-MS_Spectra.msp", "", "nom avec espaces.msp", "accentué_é.msp",
+        let names = ["MoNA-export-LC-MS-MS_Spectra.msp", "", "nom avec espaces.msp", "accentué_é.msp",
                     "prix$1.msp", "a$$b.msp", "${0}.msp", "ligne\nnouvelle.msp", "filename: piège.msp"];
-        let spectres: [&[&str]; 4] = [
+        let test_spectra: [&[&str]; 4] = [
             &["Name: Caffeine", "Num Peaks: 2", "138.0662 100", "195.0877 45.2"],
             &["seule ligne"],
             &["FILENAME: autre.msp", "Comments: \"filename: x\"", "1 2"],
             &["Name: $1 et \\n", "Num Peaks: 1", "10,5 20,25"],
         ];
-        for nom in noms {
+        for name in names {
             let hash = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
-            let replacement = format!("FILENAME: {}\nFILEHASH: {}\n", nom, hash);
-            for lignes in spectres {
-                let body = lignes.join("\n");
-                assert_eq!(assemble_msp_spectrum(nom, &replacement, &re, &body), ancien(nom, hash, lignes),
-                           "nom {nom:?}, lignes {lignes:?}");
+            let replacement = format!("FILENAME: {}\nFILEHASH: {}\n", name, hash);
+            for spectrum_lines in test_spectra {
+                let body = spectrum_lines.join("\n");
+                assert_eq!(assemble_msp_spectrum(name, &replacement, &re, &body), old_assembly(name, hash, spectrum_lines),
+                           "name {name:?}, lines {spectrum_lines:?}");
             }
         }
     }

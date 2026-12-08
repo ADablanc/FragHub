@@ -11,7 +11,7 @@ let pythonProcess = null
 let splashWindow = null
 let mainWindow = null
 
-// --- ÉTAPE CRUCIALE : Enregistrement du protocole AVANT le lancement ---
+// --- CRUCIAL STEP: register the protocol BEFORE startup ---
 protocol.registerSchemesAsPrivileged([
     { scheme: 'app', privileges: { secure: true, standard: true, supportFetchAPI: true, bypassCSP: true, corsEnabled: true } }
 ])
@@ -22,10 +22,10 @@ protocol.registerSchemesAsPrivileged([
 function startPythonServer() {
     let exePath = '';
 
-    // 1. Détecter l'OS (win32 pour Windows, darwin pour Mac)
+    // 1. Detect the OS (win32 for Windows, darwin for Mac)
     const isWindows = process.platform === 'win32';
 
-    // 2. Adapter le nom de l'exécutable
+    // 2. Adapt the executable name
     const backendName = isWindows ? 'FragHub_Backend.exe' : 'FragHub_Backend';
 
     if (app.isPackaged) {
@@ -35,28 +35,28 @@ function startPythonServer() {
     }
 
     if (!fs.existsSync(exePath)) {
-        console.error("❌ ERREUR CRITIQUE : L'exécutable est introuvable :", exePath);
+        console.error("❌ CRITICAL ERROR: executable not found:", exePath);
         return;
     }
 
-    // Sur Mac, il faut parfois forcer les permissions d'exécution
+    // On Mac, execute permissions sometimes have to be forced
     if (!isWindows) {
         try {
             fs.chmodSync(exePath, '755');
         } catch (e) {
-            console.warn("Impossible de changer les droits de l'exécutable :", e);
+            console.warn("Cannot change the executable permissions:", e);
         }
     }
 
     pythonProcess = spawn(exePath, [], { stdio: 'inherit' });
 
     pythonProcess.on('error', (err) => {
-        console.error("❌ Erreur lancement FragHub:", err);
+        console.error("❌ FragHub startup error:", err);
     });
 }
 
 // ---------------------------------------------------------------
-// Fenêtre splash — petite, sans chrome, toujours au premier plan
+// Splash window — small, frameless, always on top
 // ---------------------------------------------------------------
 function createSplashWindow() {
     splashWindow = new BrowserWindow({
@@ -84,12 +84,12 @@ function createSplashWindow() {
             `if (document.getElementById('logo')) { 
             document.getElementById('logo').src = 'file:///${iconPath}' 
          }`
-        ).catch(err => console.error("Erreur logo splash:", err))
+        ).catch(err => console.error("Splash logo error:", err))
     })
 }
 
 // ---------------------------------------------------------------
-// Fenêtre principale — créée cachée, montrée après le splash
+// Main window — created hidden, shown after the splash
 // ---------------------------------------------------------------
 function createMainWindow() {
     mainWindow = new BrowserWindow({
@@ -105,7 +105,7 @@ function createMainWindow() {
         }
     })
 
-    // Chargement via le protocole personnalisé
+    // Loading through the custom protocol
     mainWindow.loadURL('app://-/index.html');
 
     // mainWindow.webContents.openDevTools({ mode: 'detach' });
@@ -130,7 +130,7 @@ function waitForBackend() {
             if (res.ok) {
                 clearInterval(poll)
 
-                // Base interne absente (code source sans la base) : le back-end la télécharge, on affiche l'avancement
+                // Internal database missing (source code without the database): the back-end downloads it, progress is shown
                 if (!(await waitForDatabase())) return
                 setSplashMessage("Loading internal databases…")
 
@@ -144,7 +144,7 @@ function waitForBackend() {
                     }
                 } catch (err) {
                     setSplashMessage("Error loading databases. Please restart.")
-                    console.error("Erreur d'initialisation des bases de données:", err)
+                    console.error("Database initialization error:", err)
                 }
             }
         } catch {
@@ -156,9 +156,9 @@ function waitForBackend() {
     }, 1000)
 }
 
-// Attend que la base interne soit sur le disque. Le back-end lance son téléchargement au premier appel de
-// /database-status s'il ne la trouve pas, et donne le message à afficher. Renvoie false en cas d'échec
-// (le message d'erreur reste affiché). Un back-end sans cette adresse (ancienne version) : on continue comme avant.
+// Waits until the internal database is on disk. The back-end starts its download on the first call to
+// /database-status if it does not find it, and gives the message to show. Returns false on failure
+// (the error message stays shown). A back-end without this route (old version): carry on as before.
 async function waitForDatabase() {
     let failures = 0
     while (true) {
@@ -200,55 +200,55 @@ function setSplashMessage(msg) {
             `if (document.getElementById('message')) { 
                 document.getElementById('message').textContent = ${JSON.stringify(msg)} 
              }`
-        ).catch(err => console.error("Erreur message splash:", err))
+        ).catch(err => console.error("Splash message error:", err))
     }
 }
 
 // ---------------------------------------------------------------
-// Démarrage
+// Startup
 // ---------------------------------------------------------------
 app.whenReady().then(() => {
 
-    // Interception du protocole pour Nuxt
+    // Protocol interception for Nuxt
     protocol.handle('app', (request) => {
-        let urlPath = request.url.slice(8); // Enlève "app://-/"
-        urlPath = urlPath.split('?')[0].split('#')[0]; // Nettoie les paramètres éventuels
+        let urlPath = request.url.slice(8); // Removes "app://-/"
+        urlPath = urlPath.split('?')[0].split('#')[0]; // Strips any parameters
         const decodedPath = decodeURIComponent(urlPath);
         const finalPath = decodedPath || 'index.html';
 
-        // 👇 LA CORRECTION EST ICI 👇
-        // En prod, la racine est app.getAppPath(). En dev, la racine est le dossier parent de main.js (..)
-        // On remonte d'un dossier (..) pour sortir de "electron/" et trouver la racine du projet
+        // 👇 THE FIX IS HERE 👇
+        // In prod, the root is app.getAppPath(). In dev, the root is the parent folder of main.js (..)
+        // Go up one folder (..) to leave "electron/" and find the project root
         const basePath = app.isPackaged ? app.getAppPath() : path.join(__dirname, '..');
 
-        // Va chercher le fichier localement dans le dossier généré
+        // Fetch the file locally from the generated folder
         const filePath = path.join(basePath, '.output', 'public', finalPath);
         return net.fetch(pathToFileURL(filePath).href);
     });
 
-    // Pas de barre de menus (File, Edit, View, Window, Help) sous Windows et Linux.
-    // Sur macOS elle est gardée : c'est elle qui porte Cmd+Q et le copier / coller dans les champs de texte.
+    // No menu bar (File, Edit, View, Window, Help) on Windows and Linux.
+    // On macOS it is kept: it carries Cmd+Q and copy / paste in the text fields.
     if (process.platform !== 'darwin') {
         Menu.setApplicationMenu(null)
     }
 
-    // 1. Splash.html immédiat
+    // 1. Splash.html right away
     createSplashWindow()
 
     // 2. Backend Python
     try {
         startPythonServer()
     } catch (err) {
-        console.error("Erreur critique au lancement du backend:", err)
+        console.error("Critical error while starting the backend:", err)
     }
 
-    // 3. Fenêtre principale (cachée)
+    // 3. Main window (hidden)
     createMainWindow()
 
     // 4. Polling backend
     waitForBackend()
 
-    // IPC — sélection de fichiers (InputTab)
+    // IPC — file selection (InputTab)
     ipcMain.handle('dialog:openFiles', async () => {
         const { canceled, filePaths } = await dialog.showOpenDialog({
             title: 'Select input files',
@@ -258,7 +258,7 @@ app.whenReady().then(() => {
         return canceled ? [] : filePaths
     })
 
-    // IPC — sélection de dossier (OutputTab)
+    // IPC — folder selection (OutputTab)
     ipcMain.handle('dialog:openFolder', async () => {
         const { canceled, filePaths } = await dialog.showOpenDialog({
             title: 'Select output directory',
@@ -269,7 +269,7 @@ app.whenReady().then(() => {
 })
 
 // ---------------------------------------------------------------
-// Nettoyage à la fermeture
+// Cleanup on exit
 // ---------------------------------------------------------------
 app.on('will-quit', () => {
     if (pythonProcess) {

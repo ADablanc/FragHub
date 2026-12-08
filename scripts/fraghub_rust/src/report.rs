@@ -1,9 +1,9 @@
 // src/report.rs
-//! Rapport HTML de fin de run (`report_<date>.html` dans le dossier de sortie).
+//! End-of-run HTML report (`report_<date>.html` in the output folder).
 //!
-//! Toutes les données du rapport sont réunies dans UN objet JSON (`{REPORT_DATA}` du gabarit
-//! report_template.html) : le gabarit en fait les tableaux (JavaScript sans bibliothèque, lisibles hors ligne) et les
-//! graphiques (Plotly et ECharts, chargés depuis Internet). Les nombres sont calculés ici, une seule fois.
+//! All the report data is gathered into ONE JSON object (`{REPORT_DATA}` of the
+//! report_template.html template): the template builds the tables from it (library-free JavaScript, readable offline) and the
+//! charts (Plotly and ECharts, loaded from the Internet). The numbers are computed here, only once.
 use pyo3::prelude::*;
 use crate::spectrum::Spectrum;
 use serde_json::{json, Value};
@@ -12,14 +12,14 @@ use std::fs::File;
 use std::io::Write;
 use std::path::Path;
 
-/// Nombre de spectres et nombre d'InChIKey différentes d'une bibliothèque.
+/// Number of spectra and number of distinct InChIKeys of a library.
 fn get_df_stats(list: &[Spectrum]) -> (usize, usize) {
     let unique: HashSet<&str> = list.iter().filter_map(|spec| spec.metadata.get("INCHIKEY"))
         .map(|s| s.as_str()).filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("nan")).collect();
     (list.len(), unique.len())
 }
 
-/// Mots avec une majuscule initiale (noms de marques et d'instruments de l'arbre) ; vide ou inconnu : « NOT FOUND ».
+/// Words with an initial capital (brand and instrument names of the tree); empty or unknown: « NOT FOUND ».
 fn capitalize_words(s: &str) -> String {
     if s.to_uppercase() == "NOT FOUND" || s.to_uppercase() == "UNKNOWN" {
         return "NOT FOUND".to_string();
@@ -36,7 +36,7 @@ fn capitalize_words(s: &str) -> String {
      .join(" ")
 }
 
-/// Valeur de classe lisible : vide, « nan », « unknown » ou « NOT FOUND » donnent « Unknown ».
+/// Readable class value: empty, « nan », « unknown » or « NOT FOUND » give « Unknown ».
 fn class_value(s: Option<&String>) -> String {
     let t = s.map(|s| s.trim().trim_matches('"').trim()).unwrap_or("");
     if t.is_empty() || t.eq_ignore_ascii_case("nan") || t.eq_ignore_ascii_case("unknown") || t.eq_ignore_ascii_case("not found") {
@@ -46,7 +46,7 @@ fn class_value(s: Option<&String>) -> String {
     }
 }
 
-/// Hiérarchie (racine → niveaux) en listes ids / labels / parents / values pour un sunburst ou un arbre.
+/// Hierarchy (root → levels) as ids / labels / parents / values lists for a sunburst or a tree.
 #[derive(Default)]
 struct Hierarchy {
     counts: BTreeMap<String, usize>,
@@ -80,7 +80,7 @@ impl Hierarchy {
     }
 }
 
-/// Format d'un fichier d'entrée d'après son extension.
+/// Format of an input file, from its extension.
 fn input_format(path: &str) -> String {
     Path::new(path).extension().map(|e| e.to_string_lossy().to_uppercase()).unwrap_or_default()
 }
@@ -101,14 +101,14 @@ pub fn generate_report_processing(
                                  input_db_names, deletion_report, libs);
     let file_name = format!("report_{}.html", date_str);
     let report_path = Path::new(&output_directory).join(file_name);
-    // Noté avant écriture : retiré si le run s'arrête (output_guard.rs)
+    // Recorded before writing: removed if the run stops (output_guard.rs)
     crate::output_guard::prepare(&report_path, false)?;
     let mut file = File::create(report_path)?;
     file.write_all(html.as_bytes())?;
     Ok(())
 }
 
-/// Texte HTML complet du rapport (sans écriture : testable).
+/// Full HTML text of the report (no writing: testable).
 #[allow(clippy::too_many_arguments)]
 fn build_report_html(
     output_directory: &str,
@@ -122,7 +122,7 @@ fn build_report_html(
 ) -> String {
     let data = report_data(output_directory, date_str, total_time_str, parameters_dict, input_paths, input_db_names,
                            deletion_report, libs);
-    // « </ » dans une chaîne (nom de fichier...) fermerait la balise <script> : écrit « <\/ », même valeur en JSON
+    // « </ » in a string (file name...) would close the <script> tag: written « <\/ », same value in JSON
     let data_text = serde_json::to_string(&data).unwrap_or_else(|_| "{}".to_string()).replace("</", "<\\/");
     include_str!("report_template.html").replace("{REPORT_DATA}", &data_text)
 }
@@ -141,7 +141,7 @@ fn report_data(
     let get_bool = |key: &str| parameters_dict.get(key).cloned().unwrap_or(0.0) == 1.0;
     let get_f64 = |key: &str| parameters_dict.get(key).cloned().unwrap_or(0.0);
 
-    // --- En-tête ---
+    // --- Header ---
     let parts: Vec<&str> = date_str.split("__").collect();
     let display_date = if parts.len() == 2 {
         format!("{} {}", parts[0].replace('_', "-"), parts[1].replace('_', ":"))
@@ -160,7 +160,7 @@ fn report_data(
         "output_directory": output_directory,
     });
 
-    // --- Bibliothèques de sortie (12) ---
+    // --- Output libraries (12) ---
     let library_list: [(&str, &str, &str, &[Spectrum]); 12] = [
         ("LC", "POS", "Experimental", &libs.pos_lc), ("LC", "POS", "In silico", &libs.pos_lc_insilico),
         ("LC", "NEG", "Experimental", &libs.neg_lc), ("LC", "NEG", "In silico", &libs.neg_lc_insilico),
@@ -173,7 +173,7 @@ fn report_data(
         let (n, u) = get_df_stats(list);
         json!({"separation": sep, "ionmode": mode, "type": kind, "spectra": n, "inchikeys": u})
     }).collect();
-    // InChIKey différentes par groupe (une molécule de deux bibliothèques ne compte qu'une fois)
+    // Distinct InChIKeys per group (a molecule in two libraries counts only once)
     let unique_in = |filter: &dyn Fn(&str, &str, &str) -> bool| -> usize {
         let mut keys: HashSet<&str> = HashSet::new();
         for (sep, mode, kind, list) in library_list.iter() {
@@ -196,7 +196,7 @@ fn report_data(
     let total_kept: usize = library_list.iter().map(|(_, _, _, l)| l.len()).sum();
     let total_unique = unique_in(&|_, _, _| true);
 
-    // --- Suppressions ---
+    // --- Deletions ---
     let deletions = vec![
         ("Previously cleaned (update)", d.previously_cleaned, "previously_cleaned.csv"),
         ("No peak list", d.no_peaks_list, "no_peaks_list.csv"),
@@ -215,10 +215,10 @@ fn report_data(
     let total_deleted: usize = deletions.iter().map(|(_, n, _)| n).sum();
     let deletions_json: Vec<Value> = deletions.iter().map(|(r, n, _)| json!({"reason": r, "count": n})).collect();
 
-    // --- Paramètres ---
+    // --- Parameters ---
     let on_off = |key: &str| if get_bool(key) { "on" } else { "off" };
     let num = |x: f64| if x.fract() == 0.0 { format!("{}", x as i64) } else { format!("{x}") };
-    // Basse résolution et crash-test chimique : actifs s'ils ne sont pas donnés, comme dans le moteur (main_orchestrator.rs)
+    // Low resolution and chemical crash test: active if not given, as in the engine (main_orchestrator.rs)
     let on_by_default = |k: &str| if parameters_dict.get(k).cloned().unwrap_or(1.0) == 1.0 { "on" } else { "off" };
     let low_resolution_state = on_by_default("low_resolution_ms2");
     let crash_test_state = on_by_default("ms2_chemical_crash_test");
@@ -247,7 +247,7 @@ fn report_data(
     let formats: Vec<&str> = [("csv", "CSV"), ("msp", "MSP"), ("json", "JSON"), ("mzspeclib_json", "mzSpecLib")]
         .iter().filter(|(k, _)| get_bool(k)).map(|(_, n)| *n).collect();
 
-    // --- Fichiers d'entrée : spectres gardés par fichier (nom du fichier d'entrée de chaque spectre) ---
+    // --- Input files: spectra kept per file (input file name of each spectrum) ---
     let mut kept_by_file: HashMap<&str, usize> = HashMap::new();
     for spec in libs.all_spectra() {
         *kept_by_file.entry(crate::globals_vars::input_filename(&spec.metadata)).or_insert(0) += 1;
@@ -266,7 +266,7 @@ fn report_data(
         })
     }).collect();
 
-    // --- Ontologies, bases d'origine, instruments, remplissage des colonnes ---
+    // --- Ontologies, source databases, instruments, column filling ---
     let mut classyfire = Hierarchy::default();
     let mut npclassifier = Hierarchy::default();
     let mut instruments = Hierarchy::default();
@@ -288,7 +288,7 @@ fn report_data(
         let tree = |k: &str| capitalize_words(m.get(k).map(|s| s.as_str()).unwrap_or("NOT FOUND"));
         instruments.add("Instrument", &[tree("TREE_MARQUE"), tree("TREE_MODELE"), tree("TREE_INSTYPE")]);
 
-        // Bases de tous les doublons retirés (clé interne posée par le dédoublonnage), sinon la base du spectre
+        // Databases of all removed duplicates (internal key set by the deduplication), otherwise the spectrum's database
         let own = class_value(m.get("DATABASE_NAME"));
         let names: std::collections::BTreeSet<String> = match m.get(crate::globals_vars::ALL_DATABASE_NAMES_KEY) {
             Some(list) if list != "NOT FOUND" => list.split(crate::globals_vars::INTERNAL_LIST_SEP)
@@ -311,7 +311,7 @@ fn report_data(
         }
     }
 
-    // Intersections des bases (UpSet) : combinaisons de bases d'un même spectre (SPLASH + InChIKey)
+    // Database intersections (UpSet): combinations of databases of a same spectrum (SPLASH + InChIKey)
     let mut combinations: HashMap<Vec<String>, usize> = HashMap::new();
     for (_, set) in spec_to_dbs {
         *combinations.entry(set.into_iter().collect()).or_insert(0) += 1;
@@ -345,7 +345,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn mots_en_majuscule_initiale() {
+    fn words_with_initial_capital() {
         assert_eq!(capitalize_words("lipids and lipid-like molecules"), "Lipids And Lipid-like Molecules");
         assert_eq!(capitalize_words("  deux   espaces "), "Deux Espaces");
         assert_eq!(capitalize_words("not found"), "NOT FOUND");
@@ -353,7 +353,7 @@ mod tests {
         assert_eq!(capitalize_words("éther"), "Éther");
     }
 
-    fn spectre(inchikey: &str, db: &str, cf: &str, file: &str) -> Spectrum {
+    fn make_spectrum(inchikey: &str, db: &str, cf: &str, file: &str) -> Spectrum {
         let mut s = Spectrum::default();
         for (k, v) in [("INCHIKEY", inchikey), ("DATABASE_NAME", db), ("CLASSYFIRE_SUPERCLASS", cf), ("SPLASH", "s"),
                        ("FILENAME", file), ("NAME", "x")] {
@@ -364,11 +364,11 @@ mod tests {
     }
 
     #[test]
-    fn donnees_du_rapport() {
+    fn report_data_content() {
         let mut libs = crate::splitter::Libraries::default();
-        libs.pos_lc = vec![spectre("AAA", "MoNA", "Lipids", "a.msp"), spectre("BBB", "GNPS", "NOT FOUND", "b.mgf")];
-        libs.neg_lc = vec![spectre("AAA", "MoNA", "", "a.msp")];
-        libs.pos_di = vec![spectre("CCC", "", "Benzenoids", "a.msp")];
+        libs.pos_lc = vec![make_spectrum("AAA", "MoNA", "Lipids", "a.msp"), make_spectrum("BBB", "GNPS", "NOT FOUND", "b.mgf")];
+        libs.neg_lc = vec![make_spectrum("AAA", "MoNA", "", "a.msp")];
+        libs.pos_di = vec![make_spectrum("CCC", "", "Benzenoids", "a.msp")];
         let d = crate::deletion_report::DeletionReport { duplicatas_removed: 2, low_entropy_score: 5, ..Default::default() };
         let params: HashMap<String, f64> = [("csv".to_string(), 1.0), ("keep_mz_in_range".to_string(), 1.0),
             ("keep_mz_in_range_from_mz".to_string(), 50.0), ("keep_mz_in_range_to_mz".to_string(), 2000.0)].into_iter().collect();
@@ -378,7 +378,7 @@ mod tests {
 
         assert_eq!(data["meta"]["date"], "25-11-2026 15:14:36");
         assert_eq!(data["totals"], json!({"input": 11, "deleted": 7, "kept": 4, "inchikeys": 3}));
-        // InChIKey différentes : AAA (LC POS et NEG) compte une fois pour LC
+        // Distinct InChIKeys: AAA (LC POS and NEG) counts once for LC
         assert_eq!(data["groups"]["LC"], 2);
         assert_eq!(data["groups"]["LC|POS"], 2);
         assert_eq!(data["groups"]["DI"], 1);
@@ -386,7 +386,7 @@ mod tests {
         assert_eq!(data["inputs"][1]["database"], "Unknown");
         assert_eq!(data["inputs"][0]["kept"], 3);
         assert_eq!(data["formats"], json!(["CSV"]));
-        // Base vide et classe « NOT FOUND » : « Unknown »
+        // Empty database and « NOT FOUND » class: « Unknown »
         assert_eq!(data["databases"], json!({"GNPS": 1, "MoNA": 2, "Unknown": 1}));
         let labels: Vec<&str> = data["classyfire"]["labels"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
         assert!(labels.contains(&"Unknown") && !labels.contains(&"NOT FOUND"));
@@ -395,8 +395,8 @@ mod tests {
     }
 
     #[test]
-    fn texte_hors_balise_script() {
-        // Un texte contenant « </script> » (ici un nom de base) ne doit pas fermer la balise des données
+    fn text_outside_script_tag() {
+        // A text containing « </script> » (here a database name) must not close the data tag
         let libs = crate::splitter::Libraries::default();
         let d = crate::deletion_report::DeletionReport::default();
         let names: HashMap<String, String> = [("/x/a.msp".to_string(), "</script><b>".to_string())].into_iter().collect();

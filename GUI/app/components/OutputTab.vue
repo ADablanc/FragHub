@@ -47,7 +47,7 @@
 </template>
 
 <script setup>
-// Dans la section <script setup> de OutputTab.vue :
+// In the <script setup> section of OutputTab.vue:
 import { useState } from '#imports'
 
 const parameters = useState('parameters')
@@ -57,11 +57,11 @@ const browseFolder = async () => {
     const selectedFolder = await window.electronAPI.selectFolder()
 
     if (selectedFolder) {
-      // selectedFolder contiendra le chemin ABSOLU (ex: C:\Users\Axel\...)
+      // selectedFolder will hold the ABSOLUTE path (e.g. C:\Users\Axel\...)
       parameters.value.output_directory = selectedFolder
     }
   } else {
-    console.warn("L'API Electron n'est pas disponible.")
+    console.warn("The Electron API is not available.")
   }
 }
 </script>

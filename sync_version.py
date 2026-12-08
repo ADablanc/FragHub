@@ -1,17 +1,17 @@
-"""Synchronise le numéro de version de FragHub dans tout le projet.
+"""Synchronizes the FragHub version number throughout the project.
 
-SOURCE UNIQUE : pyproject.toml (racine), ligne `version = "..."` de la section [project].
+SINGLE SOURCE: pyproject.toml (root), line `version = "..."` of the [project] section.
 
-Usage :
-    python sync_version.py            recopie la version de pyproject.toml partout
-    python sync_version.py 2.1.0      change la version dans pyproject.toml, puis la recopie partout
-    python sync_version.py --check    vérifie seulement (code de sortie 1 si un fichier n'est pas à jour)
+Usage:
+    python sync_version.py            copies the pyproject.toml version everywhere
+    python sync_version.py 2.1.0      changes the version in pyproject.toml, then copies it everywhere
+    python sync_version.py --check    only checks (exit code 1 if a file is not up to date)
 
-Les scripts build_backend.py, build_frontend.py et build_all.py l'appellent automatiquement.
+The build_backend.py, build_frontend.py and build_all.py scripts call it automatically.
 
-Volontairement NON modifiés : CHANGELOG.md (historique), la phrase "FragHub 2.0 introduces…" du README,
-et les liens de téléchargement Zenodo du README (ils pointent vers des fichiers déjà publiés : un nouveau
-numéro sans nouveau dépôt Zenodo donnerait des liens morts).
+Deliberately NOT modified: CHANGELOG.md (history), the "FragHub 2.0 introduces…" sentence of the README,
+and the Zenodo download links of the README (they point to files already published: a new
+number without a new Zenodo record would give dead links).
 """
 import re
 import sys
@@ -21,8 +21,8 @@ ROOT = Path(__file__).resolve().parent
 SOURCE = ROOT / "pyproject.toml"
 VERSION_RE = r"\d+\.\d+\.\d+(?:[-.+][0-9A-Za-z.]+)?"
 
-# (fichier, motif, nombre d'occurrences attendu)
-# Chaque motif capture : (avant)(version)(après). Seul le groupe "version" est remplacé.
+# (file, pattern, expected number of occurrences)
+# Each pattern captures: (before)(version)(after). Only the "version" group is replaced.
 TARGETS = [
     ("GUI/package.json", r'(\A\{\s*"name":\s*"FragHub",\s*"version":\s*")(' + VERSION_RE + r')(")', 1),
     ("GUI/package-lock.json", r'(\A\{\s*"name":\s*"FragHub",\s*"version":\s*")(' + VERSION_RE + r')(")', 1),
@@ -39,7 +39,7 @@ TARGETS = [
 
 
 def _read(path):
-    # newline="" : conserve les fins de ligne d'origine (LF ou CRLF), pour ne pas réécrire tout le fichier sous Windows
+    # newline="": keeps the original line endings (LF or CRLF), so as not to rewrite the whole file on Windows
     with open(path, encoding="utf-8", newline="") as f:
         return f.read()
 
@@ -53,7 +53,7 @@ def read_source_version():
     text = _read(SOURCE)
     m = re.search(r'^\[project\][^\[]*?^version\s*=\s*"(' + VERSION_RE + r')"', text, re.M | re.S)
     if not m:
-        sys.exit(f"✘ Impossible de lire la version dans {SOURCE} (section [project], ligne version = \"x.y.z\").")
+        sys.exit(f"✘ Cannot read the version in {SOURCE} ([project] section, line version = \"x.y.z\").")
     return m.group(1)
 
 
@@ -62,24 +62,24 @@ def write_source_version(new_version):
     new_text, n = re.subn(r'(^\[project\][^\[]*?^version\s*=\s*")(' + VERSION_RE + r')(")',
                           lambda m: m.group(1) + new_version + m.group(3), text, count=1, flags=re.M | re.S)
     if n != 1:
-        sys.exit(f"✘ Impossible d'écrire la version dans {SOURCE}.")
+        sys.exit(f"✘ Cannot write the version in {SOURCE}.")
     _write(SOURCE, new_text)
 
 
 def sync(version, check_only=False, quiet=False):
-    """Recopie `version` dans tous les fichiers cibles. Retourne la liste des fichiers pas à jour / modifiés."""
+    """Copies `version` into all the target files. Returns the list of files not up to date / modified."""
     changed, problems = [], []
     contents = {}
     for rel, pattern, expected in TARGETS:
         path = ROOT / rel
         if not path.exists():
-            problems.append(f"{rel} : fichier introuvable")
+            problems.append(f"{rel}: file not found")
             continue
         text = contents.get(rel) or _read(path)
         regex = re.compile(pattern, re.M)
         found = regex.findall(text)
         if len(found) != expected:
-            problems.append(f"{rel} : {len(found)} occurrence(s) trouvée(s) au lieu de {expected} (motif à revoir)")
+            problems.append(f"{rel}: {len(found)} occurrence(s) found instead of {expected} (pattern to review)")
             contents[rel] = text
             continue
         if any(v != version for _, v, _ in found):
@@ -93,13 +93,13 @@ def sync(version, check_only=False, quiet=False):
             _write(ROOT / rel, contents[rel])
 
     if not quiet or changed or problems:
-        verb = "pas à jour" if check_only else "mis à jour"
+        verb = "not up to date" if check_only else "updated"
         if changed:
-            print(f"Version {version} — fichiers {verb} :")
+            print(f"Version {version} — files {verb}:")
             for rel in changed:
                 print(f"  • {rel}")
         elif not quiet:
-            print(f"Version {version} — tous les fichiers sont déjà à jour.")
+            print(f"Version {version} — all files are already up to date.")
         for p in problems:
             print(f"  ⚠ {p}")
     return changed, problems
@@ -114,9 +114,9 @@ def main():
     if args:
         new_version = args[0]
         if not re.fullmatch(VERSION_RE, new_version):
-            sys.exit(f"✘ Version invalide : {new_version!r} (format attendu : 2.1.0)")
+            sys.exit(f"✘ Invalid version: {new_version!r} (expected format: 2.1.0)")
         if check_only:
-            sys.exit("✘ --check ne s'utilise pas avec un numéro de version.")
+            sys.exit("✘ --check cannot be used with a version number.")
         write_source_version(new_version)
         print(f"pyproject.toml → version {new_version}")
     version = read_source_version()

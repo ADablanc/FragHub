@@ -1,21 +1,21 @@
-"""Journal de performances de FragHub (temporaire, pour comparer les optimisations).
+"""FragHub performance log (temporary, to compare optimizations).
 
-À chaque étape du traitement (les mêmes que les barres de progression), on note :
-le nom de l'étape et de la tâche, le nombre d'éléments traités, la durée, la mémoire utilisée
-(à la fin et au maximum pendant la tâche) et le nombre moyen de cœurs CPU occupés.
+For each processing step (the same as the progress bars), it records:
+the step and task names, the number of items processed, the duration, the memory used
+(at the end and the maximum during the task) and the average number of busy CPU cores.
 
-À la fin de chaque run, trois fichiers sont écrits dans le sous-dossier PERF_LOGS du dossier de sortie
-(ou dans le dossier indiqué par la variable d'environnement FRAGHUB_PERF_DIR) :
-- perf_<date>.csv : une ligne par tâche (séparateur « ; », s'ouvre directement dans Excel) ;
-- perf_<date>.txt : le même tableau lisible, avec les fichiers d'entrée, les paramètres et les
-  messages de suppression ;
-- historique.csv  : une ligne par run, pour comparer les runs entre eux.
-Attention : l'option reset_updates vide le dossier de sortie au début du run, donc aussi les journaux
-des runs précédents (celui du run en cours est écrit à la fin, il est conservé).
+At the end of each run, three files are written in the PERF_LOGS subfolder of the output folder
+(or in the folder given by the FRAGHUB_PERF_DIR environment variable):
+- perf_<date>.csv: one line per task (";" separator, opens directly in Excel);
+- perf_<date>.txt: the same table in readable form, with the input files, the parameters and the
+  deletion messages;
+- historique.csv : one line per run, to compare runs with each other.
+Warning: the reset_updates option empties the output folder at the start of the run, so also the logs
+of previous runs (the log of the current run is written at the end, so it is kept).
 
-Pour nommer un run (ex. « avant-optim-msp »), définir la variable d'environnement FRAGHUB_PERF_LABEL.
+To name a run (e.g. "before-msp-optim"), set the FRAGHUB_PERF_LABEL environment variable.
 
-Pour tout retirer plus tard : supprimer ce fichier et les lignes marquées « # PERF_LOG » dans FragHub.py.
+To remove everything later: delete this file and the lines marked "# PERF_LOG" in FragHub.py.
 """
 import os
 import threading
@@ -25,15 +25,15 @@ from datetime import datetime
 try:
     import psutil
     _PROC = psutil.Process()
-except Exception:  # psutil absent : on garde les durées, sans la mémoire ni le CPU
+except Exception:  # psutil missing: durations are kept, without memory or CPU
     psutil = None
     _PROC = None
 
-_SAMPLE_PERIOD = 0.5  # secondes entre deux mesures de mémoire
-_MIN_GAP = 0.2  # un temps mort entre deux tâches plus long que ça apparaît dans le journal
+_SAMPLE_PERIOD = 0.5  # seconds between two memory measurements
+_MIN_GAP = 0.2  # idle time between two tasks longer than this appears in the log
 _lock = threading.Lock()
-_state = None  # run en cours (None = aucun)
-_init = None  # dernier chargement des bases internes (fait au démarrage, avant le run)
+_state = None  # current run (None = none)
+_init = None  # last loading of the internal databases (done at startup, before the run)
 
 
 def _rss_mb():
@@ -46,7 +46,7 @@ def _rss_mb():
 
 
 def _peak_mb():
-    """Pic de mémoire du processus depuis son lancement (Windows : peak_wset ; ailleurs : None)."""
+    """Peak memory of the process since it started (Windows: peak_wset; elsewhere: None)."""
     if _PROC is None:
         return None
     try:
@@ -112,15 +112,15 @@ class _Run:
         self.step = ""
         self.tasks = []
         self.current = None
-        self.last_end = self.t0  # fin de la dernière tâche (pour repérer le temps passé entre deux tâches)
+        self.last_end = self.t0  # end of the last task (to spot the time spent between two tasks)
         self.deletions = []
-        self.status = None  # dernier message de fin reçu (terminé, arrêté, erreur…)
+        self.status = None  # last end message received (finished, stopped, error…)
         self.stop = threading.Event()
         self.sampler = threading.Thread(target=self._sample_loop, daemon=True)
         self.sampler.start()
 
     def _sample_loop(self):
-        # Mesure la mémoire régulièrement, pour attraper les pics entre deux messages de progression
+        # Measures memory regularly, to catch the peaks between two progress messages
         while not self.stop.wait(_SAMPLE_PERIOD):
             with _lock:
                 if self.current is not None:
@@ -134,10 +134,10 @@ class _Run:
 
     def new_task(self, total=None, prefix=None, item_type=None):
         self.close_current()
-        # Temps passé hors de toute tâche (copies, libérations de mémoire…) : on le note aussi
+        # Time spent outside any task (copies, memory releases…): recorded too
         gap = time.perf_counter() - self.last_end
         if gap >= _MIN_GAP:
-            g = _Task(self.step, None, "(entre deux tâches)", None)
+            g = _Task(self.step, None, "(between two tasks)", None)
             g.t0 = self.last_end
             g.cpu0 = None
             g.close()
@@ -147,11 +147,11 @@ class _Run:
 
 
 # ---------------------------------------------------------------------------
-# Fonctions appelées depuis FragHub.py (chacune ne fait rien si aucun run n'est en cours)
+# Functions called from FragHub.py (each one does nothing if no run is in progress)
 # ---------------------------------------------------------------------------
 
 def record_init(duration_s):
-    """Chargement des bases internes (au démarrage de l'application, avant le run)."""
+    """Loading of the internal databases (at application startup, before the run)."""
     global _init
     _init = (duration_s, _rss_mb())
 
@@ -172,10 +172,10 @@ def on_step(name):
         _state.step = str(name)
 
 
-# Rust annonce chaque tâche par trois messages (nombre d'éléments, libellé, unité), dans un ordre
-# qui varie selon les modules, et parfois par un libellé seul (ex. "Writing deletion logs...").
-# Règle : un message complète la tâche en cours tant qu'elle n'a reçu aucune progression et que
-# l'information manque encore ; sinon il ouvre une nouvelle tâche.
+# Rust announces each task with three messages (number of items, label, unit), in an order
+# that varies between modules, and sometimes with a label alone (e.g. "Writing deletion logs...").
+# Rule: a message completes the current task as long as it has received no progress and the
+# information is still missing; otherwise it opens a new task.
 
 def _fresh(task):
     return task is not None and task.progress_events == 0
@@ -254,7 +254,7 @@ def _input_files(params):
 
 
 def finish(status=None):
-    """Écrit les fichiers du journal. Renvoie le chemin du fichier détaillé (ou None)."""
+    """Writes the log files. Returns the path of the detailed file (or None)."""
     global _state
     with _lock:
         s = _state
@@ -264,15 +264,15 @@ def finish(status=None):
         s.stop.set()
         s.close_current()
     try:
-        return _write(s, status or s.status or "terminé (sans message de fin)")
-    except Exception as e:  # le journal ne doit jamais faire échouer FragHub
-        print(f"[PERF_LOG] Impossible d'écrire le journal : {e}")
+        return _write(s, status or s.status or "finished (no end message)")
+    except Exception as e:  # the log must never make FragHub fail
+        print(f"[PERF_LOG] Could not write the log: {e}")
         return None
 
 
 def _write(s, status):
-    # Dossier du journal : <dossier de sortie>/PERF_LOGS (ou FRAGHUB_PERF_DIR s'il est défini,
-    # ou ~/FragHub_perf_logs si le dossier de sortie est inconnu ou impossible à créer)
+    # Log folder: <output folder>/PERF_LOGS (or FRAGHUB_PERF_DIR if it is set,
+    # or ~/FragHub_perf_logs if the output folder is unknown or cannot be created)
     out_dir = os.environ.get("FRAGHUB_PERF_DIR")
     if not out_dir and s.params.get("output_directory"):
         out_dir = os.path.join(s.params["output_directory"], "PERF_LOGS")
@@ -292,12 +292,12 @@ def _write(s, status):
     files = _input_files(s.params)
     input_mb = sum(sz for _, sz in files if sz)
 
-    # --- CSV détaillé : une ligne par tâche ---
-    header = ["n", "etape", "tache", "nb_elements", "unite", "traites", "debut_s", "duree_s",
-              "rss_fin_mo", "rss_max_mo", "coeurs_cpu_moyen"]
+    # --- Detailed CSV: one line per task ---
+    header = ["n", "step", "task", "n_items", "unit", "processed", "start_s", "duration_s",
+              "rss_end_mb", "rss_max_mb", "avg_cpu_cores"]
     rows = []
     if _init is not None:
-        rows.append(["0", "Démarrage", "Chargement des bases internes (au lancement de l'app)", "", "", "",
+        rows.append(["0", "Startup", "Loading the internal databases (at app launch)", "", "", "",
                      "", _fmt(_init[0], 2), _fmt(_init[1], 0), "", ""])
     for i, t in enumerate(s.tasks, 1):
         rows.append([str(i), t.step, (t.prefix or "").rstrip(":").strip(), "" if t.total is None else str(t.total), t.item_type or "",
@@ -308,29 +308,29 @@ def _write(s, status):
     def csv_line(values):
         return ";".join('"' + v.replace('"', '""') + '"' if (";" in v or '"' in v) else v for v in values)
 
-    def fr(row, numeric_cols):
-        # Virgule décimale dans les colonnes numériques : Excel en français lit alors de vrais nombres
+    def decimal_comma(row, numeric_cols):
+        # Decimal comma in the numeric columns: a French-language Excel then reads real numbers
         return [v.replace(".", ",") if i in numeric_cols else v for i, v in enumerate(row)]
 
     csv_path = os.path.join(out_dir, base + ".csv")
-    with open(csv_path, "w", encoding="utf-8-sig", newline="") as f:  # utf-8-sig : accents corrects dans Excel
-        f.write("\r\n".join(csv_line(r) for r in [header] + [fr(r, {6, 7, 8, 9, 10}) for r in rows]) + "\r\n")
+    with open(csv_path, "w", encoding="utf-8-sig", newline="") as f:  # utf-8-sig: accents shown correctly in Excel
+        f.write("\r\n".join(csv_line(r) for r in [header] + [decimal_comma(r, {6, 7, 8, 9, 10}) for r in rows]) + "\r\n")
 
-    # --- Texte lisible ---
+    # --- Readable text ---
     lines = [
-        f"FragHub — journal de performances",
-        f"Date      : {s.started_at:%Y-%m-%d %H:%M:%S}" + (f"   (run « {label} »)" if label else ""),
-        f"Statut    : {status}",
-        f"Durée     : {total_s:.1f} s",
-        f"Mémoire   : max pendant le run {_fmt(rss_max, 0)} Mo"
-        + (f", pic du processus depuis son lancement {_fmt(peak, 0)} Mo" if peak else ""),
-        f"Entrée    : {len(files)} fichier(s), {input_mb:.0f} Mo",
+        f"FragHub — performance log",
+        f"Date      : {s.started_at:%Y-%m-%d %H:%M:%S}" + (f"   (run \"{label}\")" if label else ""),
+        f"Status    : {status}",
+        f"Duration  : {total_s:.1f} s",
+        f"Memory    : max during the run {_fmt(rss_max, 0)} MB"
+        + (f", process peak since it started {_fmt(peak, 0)} MB" if peak else ""),
+        f"Input     : {len(files)} file(s), {input_mb:.0f} MB",
     ]
     for p, sz in files:
-        lines.append(f"            {os.path.basename(p)} ({_fmt(sz, 0)} Mo)")
-    lines.append(f"Sortie    : {s.params.get('output_directory', '')}")
+        lines.append(f"            {os.path.basename(p)} ({_fmt(sz, 0)} MB)")
+    lines.append(f"Output    : {s.params.get('output_directory', '')}")
     params = {k: v for k, v in s.params.items() if k not in ("input_directory", "input_db_names", "output_directory")}
-    lines.append("Paramètres: " + ", ".join(f"{k}={v}" for k, v in sorted(params.items())))
+    lines.append("Parameters: " + ", ".join(f"{k}={v}" for k, v in sorted(params.items())))
     lines.append("")
     widths = [max(len(r[c]) for r in [header] + rows) for c in range(len(header))]
     widths[2] = min(widths[2], 60)
@@ -339,21 +339,21 @@ def _write(s, status):
         lines.append("  ".join(cells))
     if s.deletions:
         lines.append("")
-        lines.append("Messages de suppression :")
+        lines.append("Deletion messages:")
         lines.extend("  " + d for d in s.deletions)
     txt_path = os.path.join(out_dir, base + ".txt")
     with open(txt_path, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
 
-    # --- Historique : une ligne par run ---
+    # --- History: one line per run ---
     hist_path = os.path.join(out_dir, "historique.csv")
-    hist_header = ["date", "label", "statut", "duree_totale_s", "rss_max_mo", "nb_fichiers", "entree_mo", "detail"]
+    hist_header = ["date", "label", "status", "total_duration_s", "rss_max_mb", "n_files", "input_mb", "detail"]
     new = not os.path.exists(hist_path)
     with open(hist_path, "a", encoding="utf-8-sig" if new else "utf-8", newline="") as f:
         if new:
             f.write(csv_line(hist_header) + "\r\n")
-        f.write(csv_line(fr([f"{s.started_at:%Y-%m-%d %H:%M:%S}", label, status, _fmt(total_s, 1), _fmt(rss_max, 0),
+        f.write(csv_line(decimal_comma([f"{s.started_at:%Y-%m-%d %H:%M:%S}", label, status, _fmt(total_s, 1), _fmt(rss_max, 0),
                              str(len(files)), _fmt(input_mb, 0), base + ".csv"], {3, 4, 6})) + "\r\n")
 
-    print(f"[PERF_LOG] Journal écrit : {txt_path}")
+    print(f"[PERF_LOG] Log written: {txt_path}")
     return txt_path

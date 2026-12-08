@@ -1,9 +1,9 @@
 // nuxt.config.js
 export default defineNuxtConfig({
-  ssr: false, // Important : rend l'application 100% côté client
+  ssr: false, // Important: makes the application 100% client-side
 
   app: {
-    baseURL: '/', // CRUCIAL : force les chemins d'assets à être relatifs
+    baseURL: '/', // CRUCIAL: forces asset paths to be relative
     buildAssetsDir: 'assets',
   },
 
@@ -13,10 +13,10 @@ export default defineNuxtConfig({
     }
   },
 
-  // 👇 LE CORRECTIF POUR ELECTRON EST ICI 👇
+  // 👇 THE FIX FOR ELECTRON IS HERE 👇
   experimental: {
-    payloadExtraction: false, // Empêche Nuxt de fetcher _payload.json
-    appManifest: false        // Empêche Nuxt de fetcher _builds/meta.json
+    payloadExtraction: false, // Prevents Nuxt from fetching _payload.json
+    appManifest: false        // Prevents Nuxt from fetching _builds/meta.json
   },
 
   compatibilityDate: '2025-07-15',

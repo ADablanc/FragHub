@@ -1,5 +1,5 @@
-// Tests des onglets de réglage : chaque interrupteur et chaque champ modifie le bon réglage, celui qui est envoyé au
-// serveur Python au lancement (POST /run-analysis).
+// Tests of the settings tabs: each switch and each field changes the right setting, the one sent to the
+// Python server at startup (POST /run-analysis).
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { mountSuspended } from '@nuxt/test-utils/runtime'
 import InputTab from '~/components/InputTab.vue'
@@ -9,7 +9,7 @@ import DeNovoTab from '~/components/DeNovoTab.vue'
 import OutputSettingTab from '~/components/OutputSettingTab.vue'
 import ProjectsTab from '~/components/ProjectsTab.vue'
 import { useState } from '#imports'
-import { DEFAULTS, resetParameters, emptyParameters } from './outils.js'
+import { DEFAULTS, resetParameters, emptyParameters } from './helpers.js'
 
 let parameters
 beforeEach(() => {
@@ -18,7 +18,7 @@ beforeEach(() => {
 })
 afterEach(() => { delete window.electronAPI })
 
-/** Fenêtres de choix d'Electron (electron/preload.cjs), remplacées par des réponses connues */
+/** Electron selection dialogs (electron/preload.cjs), replaced by known answers */
 function fakeElectron({ files = [], folder = null } = {}) {
   window.electronAPI = { selectFiles: async () => files, selectFolder: async () => folder }
 }
@@ -27,21 +27,21 @@ const switches = (w) => w.findAll('input[type="checkbox"]')
 const textFields = (w) => w.findAll('input[type="text"]')
 
 // ---------------------------------------------------------------------------------------------------------------
-describe('Onglet INPUT', () => {
-  it('sans fichier : invite à choisir des fichiers, pas de liste', async () => {
+describe('INPUT tab', () => {
+  it('no file: prompts to choose files, no list', async () => {
     const w = await mountSuspended(InputTab)
     expect(w.text()).toContain('Select input files')
     expect(w.text()).not.toContain('Selected Files')
   })
 
-  it('fichiers choisis dans Electron : chemins complets ajoutés, base devinée selon le nom, noms affichés', async () => {
+  it('files chosen in Electron: full paths added, database guessed from the name, names shown', async () => {
     fakeElectron({ files: ['C:\\data\\MoNA.msp', '/home/axel/GNPS.mgf'] })
     const w = await mountSuspended(InputTab)
     await w.find('button').trigger('click')
     await new Promise((r) => setTimeout(r))
     expect(parameters.value.input_directory).toEqual(['C:\\data\\MoNA.msp', '/home/axel/GNPS.mgf'])
     expect(parameters.value.input_db_names).toEqual({ 'C:\\data\\MoNA.msp': 'MoNA', '/home/axel/GNPS.mgf': 'GNPS' })
-    // Seul le nom du fichier est affiché, que le chemin soit écrit avec « \ » ou « / »
+    // Only the file name is shown, whether the path is written with "\" or "/"
     expect(w.text()).toContain('Selected Files (2)')
     expect(w.text()).toContain('MoNA.msp')
     expect(w.text()).toContain('GNPS.mgf')
@@ -49,7 +49,7 @@ describe('Onglet INPUT', () => {
     expect(w.text()).toContain('Add more files')
   })
 
-  it('deuxième choix : fichiers ajoutés à la suite, nom de base déjà choisi gardé', async () => {
+  it('second selection: files appended, database name already chosen kept', async () => {
     resetParameters({ ...DEFAULTS, input_directory: ['/d/a.msp'], input_db_names: { '/d/a.msp': 'MoNA' } })
     fakeElectron({ files: ['/d/b.json'] })
     const w = await mountSuspended(InputTab)
@@ -60,7 +60,7 @@ describe('Onglet INPUT', () => {
     expect(p.input_db_names).toEqual({ '/d/a.msp': 'MoNA', '/d/b.json': 'Unknown' })
   })
 
-  it('fichier déjà choisi : pas ajouté une deuxième fois, son nom de base est gardé', async () => {
+  it('file already chosen: not added a second time, its database name is kept', async () => {
     const p = resetParameters({ ...DEFAULTS, input_directory: ['/d/a.msp'], input_db_names: { '/d/a.msp': 'MoNA' } })
     fakeElectron({ files: ['/d/a.msp', '/d/b.mgf', '/d/b.mgf'] })
     const w = await mountSuspended(InputTab)
@@ -69,14 +69,14 @@ describe('Onglet INPUT', () => {
     expect(p.value.input_directory).toEqual(['/d/a.msp', '/d/b.mgf'])
     expect(p.value.input_db_names).toEqual({ '/d/a.msp': 'MoNA', '/d/b.mgf': 'Unknown' })
     expect(w.text()).toContain('Selected Files (2)')
-    // Rien de nouveau : liste inchangée
+    // Nothing new: list unchanged
     fakeElectron({ files: ['/d/b.mgf'] })
     await w.find('button').trigger('click')
     await new Promise((r) => setTimeout(r))
     expect(p.value.input_directory).toEqual(['/d/a.msp', '/d/b.mgf'])
   })
 
-  it('choix annulé : rien ne change', async () => {
+  it('selection cancelled: nothing changes', async () => {
     fakeElectron({ files: [] })
     const w = await mountSuspended(InputTab)
     await w.find('button').trigger('click')
@@ -84,11 +84,11 @@ describe('Onglet INPUT', () => {
     expect(parameters.value.input_directory).toEqual([])
   })
 
-  it('suppression d\'un fichier puis de tous', async () => {
+  it('removal of one file then of all', async () => {
     const p = resetParameters({ ...DEFAULTS, input_directory: ['/d/a.msp', '/d/b.mgf', '/d/c.csv'],
                                 input_db_names: { '/d/a.msp': 'MoNA', '/d/b.mgf': 'GNPS', '/d/c.csv': 'Unknown' } })
     const w = await mountSuspended(InputTab)
-    // Boutons « corbeille » de chaque ligne (après le bouton de choix et « Clear all »)
+    // "Trash" buttons of each row (after the selection button and "Clear all")
     const deleteButtons = w.findAll('button.v-btn--icon').filter((b) => b.html().includes('mdi-delete') && !b.text())
     expect(deleteButtons.length).toBe(3)
     await deleteButtons[1].trigger('click')
@@ -101,44 +101,44 @@ describe('Onglet INPUT', () => {
     expect(w.text()).toContain('Select input files')
   })
 
-  it('nom de la base saisi pour un fichier : enregistré pour ce fichier', async () => {
+  it('database name typed for a file: stored for that file', async () => {
     const p = resetParameters({ ...DEFAULTS, input_directory: ['/d/a.msp'], input_db_names: { '/d/a.msp': 'Unknown' } })
     const w = await mountSuspended(InputTab)
-    await w.find('.v-combobox input').setValue('MaBase')
-    expect(p.value.input_db_names['/d/a.msp']).toBe('MaBase')
+    await w.find('.v-combobox input').setValue('MyDatabase')
+    expect(p.value.input_db_names['/d/a.msp']).toBe('MyDatabase')
   })
 
-  it('sélecteur de fichiers : seulement les extensions lues par FragHub', async () => {
+  it('file picker: only the extensions read by FragHub', async () => {
     const w = await mountSuspended(InputTab)
     expect(w.find('input[type="file"]').attributes('accept')).toBe('.json,.jsonl,.csv,.msp,.mgf')
   })
 })
 
 // ---------------------------------------------------------------------------------------------------------------
-describe('Onglet OUTPUT', () => {
-  it('dossier choisi dans Electron : chemin complet enregistré et affiché', async () => {
-    fakeElectron({ folder: 'C:\\Users\\Axel\\FragHub_sortie' })
+describe('OUTPUT tab', () => {
+  it('folder chosen in Electron: full path stored and shown', async () => {
+    fakeElectron({ folder: 'C:\\Users\\Axel\\FragHub_output' })
     const w = await mountSuspended(OutputTab)
     expect(w.text()).toContain('No directory selected')
     await w.find('button').trigger('click')
     await new Promise((r) => setTimeout(r))
-    expect(parameters.value.output_directory).toBe('C:\\Users\\Axel\\FragHub_sortie')
-    expect(w.text()).toContain('C:\\Users\\Axel\\FragHub_sortie')
+    expect(parameters.value.output_directory).toBe('C:\\Users\\Axel\\FragHub_output')
+    expect(w.text()).toContain('C:\\Users\\Axel\\FragHub_output')
     expect(w.text()).not.toContain('No directory selected')
   })
 
-  it('pas de champ de fichier caché (le dossier est choisi par Electron)', async () => {
+  it('no hidden file field (the folder is chosen by Electron)', async () => {
     const w = await mountSuspended(OutputTab)
     expect(w.find('input[type="file"]').exists()).toBe(false)
   })
 
-  it('choix annulé : dossier précédent gardé', async () => {
-    const p = resetParameters({ ...DEFAULTS, output_directory: '/sortie' })
+  it('selection cancelled: previous folder kept', async () => {
+    const p = resetParameters({ ...DEFAULTS, output_directory: '/output' })
     fakeElectron({ folder: null })
     const w = await mountSuspended(OutputTab)
     await w.find('button').trigger('click')
     await new Promise((r) => setTimeout(r))
-    expect(p.value.output_directory).toBe('/sortie')
+    expect(p.value.output_directory).toBe('/output')
   })
 })
 
@@ -150,21 +150,21 @@ const FILTER_VALUES = ['check_minimum_peak_requiered_n_peaks', 'reduce_peak_list
   'remove_spectrum_under_entropy_score_value', 'keep_mz_in_range_from_mz', 'keep_mz_in_range_to_mz',
   'check_minimum_of_high_peaks_requiered_intensity_percent', 'check_minimum_of_high_peaks_requiered_no_peaks']
 
-describe('Onglet Filters', () => {
-  it('réglages absents : valeurs par défaut de FragHub posées par l\'onglet', async () => {
+describe('Filters tab', () => {
+  it('missing settings: FragHub default values set by the tab', async () => {
     const p = emptyParameters()
     await mountSuspended(FiltersTab)
     for (const key of [...FILTERS, ...FILTER_VALUES]) expect(p.value[key], key).toBe(DEFAULTS[key])
   })
 
-  it('un interrupteur et un champ par filtre, dans l\'ordre, avec les valeurs en cours', async () => {
+  it('one switch and one field per filter, in order, with the current values', async () => {
     const w = await mountSuspended(FiltersTab)
     for (const name of FILTERS) expect(w.text()).toContain(name)
     expect(switches(w).length).toBe(FILTERS.length)
     expect(textFields(w).map((t) => t.element.value)).toEqual(FILTER_VALUES.map((k) => String(DEFAULTS[k])))
   })
 
-  it('chaque interrupteur ne change que son filtre (1 = actif, 0 = inactif)', async () => {
+  it('each switch changes only its filter (1 = on, 0 = off)', async () => {
     const w = await mountSuspended(FiltersTab)
     for (const [i, key] of FILTERS.entries()) {
       const before = { ...parameters.value }
@@ -175,7 +175,7 @@ describe('Onglet Filters', () => {
     }
   })
 
-  it('chaque champ ne change que sa valeur ; virgule décimale acceptée', async () => {
+  it('each field changes only its value; decimal comma accepted', async () => {
     const w = await mountSuspended(FiltersTab)
     for (const [i, key] of FILTER_VALUES.entries()) {
       const before = { ...parameters.value }
@@ -186,7 +186,7 @@ describe('Onglet Filters', () => {
     }
   })
 
-  it('saisie invalide : signalée en rouge, jamais envoyée, réglage gardé à sa dernière valeur valide', async () => {
+  it('invalid input: flagged in red, never sent, setting kept at its last valid value', async () => {
     const w = await mountSuspended(FiltersTab)
     const invalid = useState('invalidFields')
     const field = () => textFields(w)[0]       // check_minimum_peak_requiered_n_peaks
@@ -194,7 +194,7 @@ describe('Onglet Filters', () => {
       await field().setValue(text)
       expect(parameters.value.check_minimum_peak_requiered_n_peaks, text).toBe(3)
       expect(invalid.value).toEqual({ check_minimum_peak_requiered_n_peaks: true })
-      expect(field().element.value).toBe(text)               // le texte saisi reste affiché pour être corrigé
+      expect(field().element.value).toBe(text)               // the typed text stays shown so it can be corrected
       expect(w.text()).toContain('Number expected')
     }
     await field().setValue('4,5')
@@ -203,7 +203,7 @@ describe('Onglet Filters', () => {
     expect(w.text()).not.toContain('Number expected')
   })
 
-  it('onglet rouvert après une saisie invalide : champs repartis des valeurs valides, plus rien de bloqué', async () => {
+  it('tab reopened after an invalid input: fields back to the valid values, nothing blocked any more', async () => {
     let w = await mountSuspended(FiltersTab)
     await textFields(w)[1].setValue('xx')
     expect(useState('invalidFields').value).toEqual({ reduce_peak_list_max_peaks: true })
@@ -215,8 +215,8 @@ describe('Onglet Filters', () => {
 })
 
 // ---------------------------------------------------------------------------------------------------------------
-describe('Onglet De Novo', () => {
-  it('désactivé par défaut, tolérance de 10 ppm', async () => {
+describe('De Novo tab', () => {
+  it('disabled by default, 10 ppm tolerance', async () => {
     const p = emptyParameters()
     const w = await mountSuspended(DeNovoTab)
     expect(p.value.calculate_de_novo).toBe(0.0)
@@ -224,7 +224,7 @@ describe('Onglet De Novo', () => {
     expect(w.find('input[type="text"]').element.value).toBe('10')
   })
 
-  it('interrupteur et tolérance (virgule décimale acceptée)', async () => {
+  it('switch and tolerance (decimal comma accepted)', async () => {
     const w = await mountSuspended(DeNovoTab)
     await w.find('input[type="checkbox"]').setValue(true)
     expect(parameters.value.calculate_de_novo).toBe(1.0)
@@ -234,7 +234,7 @@ describe('Onglet De Novo', () => {
     expect(parameters.value.calculate_de_novo).toBe(0.0)
   })
 
-  it('tolérance invalide : signalée, la dernière valeur valide est gardée (avant : 0 ppm)', async () => {
+  it('invalid tolerance: flagged, the last valid value is kept (previously: 0 ppm)', async () => {
     const w = await mountSuspended(DeNovoTab)
     await w.find('input[type="text"]').setValue('abc')
     expect(parameters.value.de_novo_ppm_tolerance).toBe(10.0)
@@ -247,10 +247,10 @@ describe('Onglet De Novo', () => {
 })
 
 // ---------------------------------------------------------------------------------------------------------------
-describe('Onglet Output settings', () => {
+describe('Output settings tab', () => {
   const FORMATS = { CSV: 'csv', MSP: 'msp', JSON: 'json', 'mzSpecLib (JSON)': 'mzspeclib_json' }
 
-  it('les quatre formats, tous écrits par défaut', async () => {
+  it('the four formats, all written by default', async () => {
     const p = emptyParameters()
     const w = await mountSuspended(OutputSettingTab)
     for (const [label, key] of Object.entries(FORMATS)) {
@@ -259,7 +259,7 @@ describe('Onglet Output settings', () => {
     }
   })
 
-  it('chaque interrupteur ne change que son format', async () => {
+  it('each switch changes only its format', async () => {
     const w = await mountSuspended(OutputSettingTab)
     for (const [i, key] of Object.values(FORMATS).entries()) {
       const before = { ...parameters.value }
@@ -270,35 +270,25 @@ describe('Onglet Output settings', () => {
 })
 
 // ---------------------------------------------------------------------------------------------------------------
-describe('Onglet Projects settings', () => {
-  it('remise à zéro impossible tant que le dossier de sortie n\'est pas un dossier FragHub', async () => {
-    const p = resetParameters({ ...DEFAULTS, output_directory: '/donnees/sortie', reset_updates: 1.0 })
+describe('Projects settings tab', () => {
+  it('reset impossible while the output folder is not a FragHub folder', async () => {
+    const p = resetParameters({ ...DEFAULTS, output_directory: '/data/output', reset_updates: 1.0 })
     const w = await mountSuspended(ProjectsTab)
-    // Valeur remise à NO, interrupteur désactivé
+    // Value set back to NO, switch disabled
     expect(p.value.reset_updates).toBe(0.0)
     expect(switches(w)[0].attributes('disabled')).toBeDefined()
     expect(w.text()).toContain('NO')
   })
 
-  it('dossier FragHub : remise à zéro possible ; un autre dossier choisi ensuite la désactive', async () => {
-    const p = resetParameters({ ...DEFAULTS, output_directory: '/donnees/FragHub_sortie' })
+  it('FragHub folder: reset possible; another folder chosen afterwards disables it', async () => {
+    const p = resetParameters({ ...DEFAULTS, output_directory: '/data/FragHub_output' })
     const w = await mountSuspended(ProjectsTab)
     expect(switches(w)[0].attributes('disabled')).toBeUndefined()
     await switches(w)[0].setValue(true)
     expect(p.value.reset_updates).toBe(1.0)
     expect(w.text()).toContain('YES')
-    p.value.output_directory = '/autre/dossier'
+    p.value.output_directory = '/other/folder'
     await w.vm.$nextTick()
-    expect(p.value.reset_updates).toBe(0.0)
-  })
-
-  it('journal de performances : désactivé par défaut, interrupteur à part', async () => {
-    const p = emptyParameters()
-    const w = await mountSuspended(ProjectsTab)
-    expect(p.value.write_perf_logs).toBe(0.0)
-    expect(w.text()).toContain('Write perf logs')
-    await switches(w)[1].setValue(true)
-    expect(p.value.write_perf_logs).toBe(1.0)
     expect(p.value.reset_updates).toBe(0.0)
   })
 })

@@ -1,13 +1,13 @@
-// Tests de l'écran de progression (ProgressView.vue) : il reçoit les messages du serveur Python par socket.io
-// (FragHub.py, emit_to_frontend) et les affiche. Le socket est remplacé par un faux socket qui rejoue ces messages.
+// Tests of the progress screen (ProgressView.vue): it receives the Python server messages through socket.io
+// (FragHub.py, emit_to_frontend) and shows them. The socket is replaced by a fake socket that replays these messages.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { mountSuspended } from '@nuxt/test-utils/runtime'
 import { useState } from '#imports'
 import { flushPromises } from '@vue/test-utils'
 import ActiveProgress from '~/components/ActiveProgress.vue'
-import { resetParameters } from './outils.js'
+import { resetParameters } from './helpers.js'
 
-// Faux socket : garde les fonctions de chaque message (socket.on) pour que le test les appelle comme le serveur
+// Fake socket: keeps the handler of each message (socket.on) so that the test calls them like the server
 const fake = vi.hoisted(() => ({ handlers: {}, disconnected: false, url: null }))
 vi.mock('socket.io-client', () => ({
   io: (url) => {
@@ -20,14 +20,14 @@ vi.mock('socket.io-client', () => ({
 }))
 const { default: ProgressView } = await import('~/components/ProgressView.vue')
 
-/** Envoie un message du serveur, puis attend la mise à jour de l'affichage */
+/** Sends a server message, then waits for the display update */
 async function emit(wrapper, event, data) {
   fake.handlers[event](data)
   await flushPromises()
   await wrapper.vm.$nextTick()
 }
 
-// Messages tels que FragHub.py les envoie : total_items et progress portent l'état de la tâche
+// Messages as FragHub.py sends them: total_items and progress carry the task state
 let task = 0
 function startTask(total, prefix = 'Parsing MSP spectrums:', itemType = 'spectra') {
   task += 1
@@ -47,8 +47,8 @@ beforeEach(() => {
 })
 afterEach(() => { vi.unstubAllGlobals() })
 
-describe('Écran de progression', () => {
-  it('se connecte au serveur local de FragHub', async () => {
+describe('Progress screen', () => {
+  it('connects to the local FragHub server', async () => {
     await mountSuspended(ProgressView)
     expect(fake.url).toBe('http://127.0.0.1:8000')
     for (const e of ['progress', 'total_items', 'prefix', 'item_type', 'step', 'deletion', 'completion']) {
@@ -56,7 +56,7 @@ describe('Écran de progression', () => {
     }
   })
 
-  it('étapes, suppressions et avancement de la tâche en cours', async () => {
+  it('steps, deletions and progress of the current task', async () => {
     const w = await mountSuspended(ProgressView)
     await emit(w, 'step', '-- PARSING MSP TO DICT --')
     const meta = startTask(200)
@@ -66,7 +66,7 @@ describe('Écran de progression', () => {
     await emit(w, 'progress', progress(meta, 50))
     const text = w.text()
     expect(text).toContain('-- PARSING MSP TO DICT --')
-    expect(text).toContain('Parsing MSP spectrums')          // « : » final retiré
+    expect(text).toContain('Parsing MSP spectrums')          // final ":" removed
     expect(text).not.toContain('spectrums:')
     expect(text).toContain('50 of 200 spectra')
     expect(text).toContain('25.00%')
@@ -75,13 +75,13 @@ describe('Écran de progression', () => {
     expect(w.text()).toContain('STOP PROCESS')
   })
 
-  it('tâche terminée : figée en vert, la suivante repart de zéro', async () => {
+  it('finished task: frozen in green, the next one starts from zero', async () => {
     const w = await mountSuspended(ProgressView)
     const first = startTask(10, 'Generating SPLASH IDs for [MSP]:')
     await emit(w, 'total_items', first)
     await emit(w, 'progress', progress(first, 10))
     expect(w.findAll('.finished-progress-zone').length).toBe(1)
-    // 100 % envoyé deux fois (le serveur force toujours l'envoi du dernier message) : figée une seule fois
+    // 100 % sent twice (the server always forces sending the last message): frozen only once
     await emit(w, 'progress', progress(first, 10))
     expect(w.findAll('.finished-progress-zone').length).toBe(1)
     expect(w.find('.finished-progress-zone').text()).toContain('Generating SPLASH IDs for [MSP]')
@@ -93,35 +93,35 @@ describe('Écran de progression', () => {
     expect(w.find('.active-progress-zone').text()).toContain('0.00%')
   })
 
-  it('tâche suivante commencée avant la fin de la précédente : la précédente est figée, une seule fois', async () => {
+  it('next task started before the end of the previous one: the previous one is frozen, only once', async () => {
     const w = await mountSuspended(ProgressView)
     const first = startTask(100)
     await emit(w, 'total_items', first)
-    await emit(w, 'progress', progress(first, 40))   // la dernière progression a été filtrée par le serveur
+    await emit(w, 'progress', progress(first, 40))   // the last progress was filtered by the server
     await emit(w, 'total_items', startTask(5))
     expect(w.findAll('.finished-progress-zone').length).toBe(1)
     expect(w.find('.finished-progress-zone').text()).toContain('100 of 100')
   })
 
-  it('message de début de tâche perdu (reconnexion) : la progression suffit pour changer de tâche', async () => {
+  it('task start message lost (reconnection): the progress is enough to switch task', async () => {
     const w = await mountSuspended(ProgressView)
     const first = startTask(10, 'A:')
     await emit(w, 'total_items', first)
-    const second = startTask(300, 'Ontologies:', 'rows')      // son « total_items » n'arrive jamais
+    const second = startTask(300, 'Ontologies:', 'rows')      // its "total_items" never arrives
     await emit(w, 'progress', progress(second, 30))
     expect(w.findAll('.finished-progress-zone').length).toBe(1)
     const active = w.find('.active-progress-zone').text()
     expect(active).toContain('Ontologies')
     expect(active).toContain('30 of 300 rows')
-    // « total_items » de cette tâche arrivé en retard : ignoré (la barre ne revient pas à zéro)
+    // "total_items" of this task arriving late: ignored (the bar does not go back to zero)
     await emit(w, 'total_items', second)
     expect(w.find('.active-progress-zone').text()).toContain('30 of 300 rows')
-    // Progression en retard d'une tâche déjà dépassée : ignorée
+    // Late progress of a task already passed: ignored
     await emit(w, 'progress', progress(first, 2))
     expect(w.find('.active-progress-zone').text()).toContain('30 of 300 rows')
   })
 
-  it('lecture d\'un fichier : avancement en MB ou GB, vitesse en MB/s', async () => {
+  it('reading a file: progress in MB or GB, speed in MB/s', async () => {
     const w = await mountSuspended(ProgressView)
     const meta = startTask(2_048_000_000, 'loading [ALL_GNPS.json]:', 'bytes')
     await emit(w, 'total_items', meta)
@@ -132,7 +132,7 @@ describe('Écran de progression', () => {
     expect(active).not.toContain('bytes')
   })
 
-  it('écriture des sorties : spectres pour le pourcentage, octets écrits et MB/s à côté', async () => {
+  it('writing the outputs: spectra for the percentage, bytes written and MB/s next to it', async () => {
     const w = await mountSuspended(ProgressView)
     const meta = startTask(5000, 'Writing CSV files:', 'spectra')
     await emit(w, 'total_items', meta)
@@ -141,7 +141,7 @@ describe('Écran de progression', () => {
     expect(active).toContain('1200 of 5000 spectra | 1.42 GB written')
     expect(active).toMatch(/[\d.,]+ (MB|GB)\/s/)
     expect(active).not.toContain('spectra/s')
-    // Tâche suivante sans octets : retour à l'affichage en éléments
+    // Next task without bytes: back to the display in items
     const next = startTask(10, 'Updating ontologies:', 'spectra')
     await emit(w, 'total_items', next)
     await emit(w, 'progress', progress(next, 4))
@@ -149,7 +149,7 @@ describe('Écran de progression', () => {
     expect(w.find('.active-progress-zone').text()).not.toContain('written')
   })
 
-  it('progression au-delà du total : barre bloquée à 100 %', async () => {
+  it('progress beyond the total: bar capped at 100 %', async () => {
     const w = await mountSuspended(ProgressView)
     const meta = startTask(4)
     await emit(w, 'total_items', meta)
@@ -157,37 +157,37 @@ describe('Écran de progression', () => {
     expect(w.text()).not.toMatch(/2\d\d\.\d\d%/)
   })
 
-  it('fin du run avec rapport : message, onglet du rapport HTML, bouton de fermeture', async () => {
+  it('end of run with report: message, HTML report tab, close button', async () => {
     const w = await mountSuspended(ProgressView)
     const meta = startTask(3)
     await emit(w, 'total_items', meta)
-    await emit(w, 'completion', { message: '--- TOTAL TIME: 00:01:02 ---', report_path: 'C:\\sortie\\report_13_11_2026.html' })
+    await emit(w, 'completion', { message: '--- TOTAL TIME: 00:01:02 ---', report_path: 'C:\\output\\report_13_11_2026.html' })
     expect(w.text()).toContain('--- TOTAL TIME: 00:01:02 ---')
     expect(w.text()).toContain('HTML RESULT')
     expect(w.text()).toContain('CLOSE REPORT')
     expect(w.text()).not.toContain('STOP PROCESS')
-    // Onglet du rapport : servi par le serveur Python, chemin encodé dans l'adresse
+    // Report tab: served by the Python server, path encoded in the URL
     const tab = w.findAll('.v-tab').find((t) => t.text().includes('HTML RESULT'))
     await tab.trigger('click')
     await flushPromises()
     expect(w.find('iframe').attributes('src'))
-      .toBe('http://127.0.0.1:8000/report?path=' + encodeURIComponent('C:\\sortie\\report_13_11_2026.html'))
-    // Fermeture : retour aux onglets de réglage
+      .toBe('http://127.0.0.1:8000/report?path=' + encodeURIComponent('C:\\output\\report_13_11_2026.html'))
+    // Closing: back to the settings tabs
     await w.findAll('button').find((b) => b.text().includes('CLOSE REPORT')).trigger('click')
     expect(useState('isExecuting').value).toBe(false)
   })
 
-  it('fin sans rapport (arrêt, rien à traiter) : pas d\'onglet du rapport', async () => {
+  it('end without report (stopped, nothing to process): no report tab', async () => {
     const w = await mountSuspended(ProgressView)
     await emit(w, 'completion', { message: 'Process stopped by user', report_path: '' })
     expect(w.text()).toContain('Process stopped by user')
     expect(w.text()).not.toContain('HTML RESULT')
-    await emit(w, 'completion', 'Ancien format : un simple texte')
-    expect(w.text()).toContain('Ancien format : un simple texte')
+    await emit(w, 'completion', 'Old format: a plain text')
+    expect(w.text()).toContain('Old format: a plain text')
     expect(w.text()).not.toContain('HTML RESULT')
   })
 
-  it('bouton STOP : demande l\'arrêt au serveur, une fois, et l\'affiche', async () => {
+  it('STOP button: asks the server to stop, once, and shows it', async () => {
     const w = await mountSuspended(ProgressView)
     await w.findAll('button').find((b) => b.text().includes('STOP PROCESS')).trigger('click')
     await flushPromises()
@@ -196,9 +196,9 @@ describe('Écran de progression', () => {
     expect(w.text()).toContain('STOPPING...')
   })
 
-  it('rapport remonté pendant le traitement : il ne redescend plus tout seul', async () => {
+  it('report scrolled up during processing: it no longer scrolls down by itself', async () => {
     const w = await mountSuspended(ProgressView)
-    // happy-dom ne calcule pas de mise en page : zone de 200 px de haut pour 1 000 px de rapport
+    // happy-dom does not compute layout: 200 px high area for 1,000 px of report
     const el = w.find('.v-card-text').element
     let top = 800
     Object.defineProperty(el, 'scrollHeight', { configurable: true, get: () => 1000 })
@@ -208,23 +208,23 @@ describe('Écran de progression', () => {
     const meta = startTask(100)
     await emit(w, 'total_items', meta)
 
-    // En bas : le rapport suit les nouvelles lignes
+    // At the bottom: the report follows the new lines
     await emit(w, 'progress', progress(meta, 10))
     expect(el.scrollTo).toHaveBeenLastCalledWith({ top: 1000, behavior: 'auto' })
     expect(w.text()).not.toContain('Back to latest')
 
-    // L'utilisateur remonte : plus aucun défilement automatique, le bouton apparaît
+    // The user scrolls up: no more automatic scrolling, the button appears
     top = 300
     await w.find('.v-card-text').trigger('scroll')
     el.scrollTo.mockClear()
     await emit(w, 'progress', progress(meta, 20))
-    await emit(w, 'step', 'Une étape')
+    await emit(w, 'step', 'A step')
     expect(el.scrollTo).not.toHaveBeenCalled()
     expect(top).toBe(300)
     const back = w.findAll('button').find((b) => b.text().includes('Back to latest'))
     expect(back).toBeTruthy()
 
-    // Le bouton ramène en bas et relance le suivi
+    // The button goes back to the bottom and resumes following
     await back.trigger('click')
     await flushPromises()
     expect(top).toBe(800)
@@ -233,7 +233,7 @@ describe('Écran de progression', () => {
     await emit(w, 'progress', progress(meta, 30))
     expect(el.scrollTo).toHaveBeenCalled()
 
-    // Revenir en bas à la main relance aussi le suivi
+    // Going back to the bottom by hand also resumes following
     top = 100
     await w.find('.v-card-text').trigger('scroll')
     expect(w.text()).toContain('Back to latest')
@@ -242,15 +242,15 @@ describe('Écran de progression', () => {
     expect(w.text()).not.toContain('Back to latest')
   })
 
-  it('écran fermé : socket déconnecté', async () => {
+  it('screen closed: socket disconnected', async () => {
     const w = await mountSuspended(ProgressView)
     w.unmount()
     expect(fake.disconnected).toBe(true)
   })
 })
 
-describe('Barre de progression active', () => {
-  it('texte de l\'étape sans le « : » final, compte, durée, reste et vitesse', async () => {
+describe('Active progress bar', () => {
+  it('step text without the final ":", count, elapsed, remaining and speed', async () => {
     const w = await mountSuspended(ActiveProgress, { props: {
       prefix: 'Removing duplicates:  ', progressPercent: 37.5, counts: '3 of 8 spectra',
       elapsed: '00:00:02.500', eta: '00:00:04', rate: '1.20 spectra/s' } })

@@ -8,7 +8,7 @@
         body {
             width: 600px;
             height: 750px;
-            background: transparent; /* Fenêtre globale transparente */
+            background: transparent; /* Transparent global window */
             display: flex;
             flex-direction: column;
             align-items: center;
@@ -21,8 +21,8 @@
 
         #logo {
             width: 400px;
-            /* L'image a environ 100 px de vide transparent sous le texte "FragHub" :
-               marge négative pour le rapprocher de la roue (écart visible d'environ 50 px) */
+            /* The image has about 100 px of transparent space below the "FragHub" text:
+               negative margin to bring it closer to the wheel (visible gap of about 50 px) */
             margin-bottom: -50px;
             animation: pulse 2s infinite;
         }
@@ -33,7 +33,7 @@
             100% { opacity: 0.7; transform: scale(1); }
         }
 
-        /* La roue identique au v-progress-circular */
+        /* The wheel, identical to v-progress-circular */
         .spinner {
             width: 70px;
             height: 70px;
@@ -45,15 +45,15 @@
 
         @keyframes spin { to { transform: rotate(360deg); } }
 
-        /* Le fond blanc transparent sur le texte */
+        /* The transparent white background behind the text */
         #message {
             margin-top: 30px;
             font-size: 20px;
             font-weight: 600;
             color: #424242;
             padding: 10px 25px;
-            background: rgba(255, 255, 255, 0.7); /* Fond blanc transparent */
-            backdrop-filter: blur(5px);           /* Effet flou moderne */
+            background: rgba(255, 255, 255, 0.7); /* Transparent white background */
+            backdrop-filter: blur(5px);           /* Modern blur effect */
             border-radius: 20px;
             text-align: center;
             box-shadow: 0 4px 10px rgba(0,0,0,0.1);

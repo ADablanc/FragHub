@@ -3,16 +3,16 @@ use std::collections::HashMap;
 use std::sync::RwLock;
 use crate::compound_db::CompoundDb;
 
-/// État global de l'application stocké en RAM.
+/// Global application state stored in RAM.
 ///
-/// Pour un développeur Python : En Python, on définirait simplement des variables globales.
-/// En Rust, les variables globales mutables sont interdites par défaut (car très dangereuses en multithreading).
-/// On utilise donc `Lazy` (initialisation au premier appel) et `RwLock` 
-/// (Read-Write Lock) pour s'assurer que plusieurs cœurs peuvent lire la RAM
-/// simultanément en toute sécurité.
+/// For a Python developer: in Python, one would simply define global variables.
+/// In Rust, mutable global variables are forbidden by default (very dangerous with multithreading).
+/// So `Lazy` (initialization on first call) and `RwLock`
+/// (Read-Write Lock) are used to make sure several cores can read the RAM
+/// simultaneously and safely.
 pub struct GlobalState {
-    /// Base interne des composés (PubChem + ClassyFire + NPClassifier), indexée par INCHIKEY.
-    /// Format compact : voir compound_db.rs (≈ 3 Go au lieu de ≈ 14 Go).
+    /// Internal compound database (PubChem + ClassyFire + NPClassifier), indexed by INCHIKEY.
+    /// Compact format: see compound_db.rs (≈ 3 GB instead of ≈ 14 GB).
     pub compound_db: CompoundDb,
     pub adduct_dict_pos: HashMap<String, String>,
     pub adduct_massdiff_dict_pos: HashMap<String, f64>,
@@ -21,7 +21,7 @@ pub struct GlobalState {
     pub keys_dict: HashMap<String, String>,
     pub keys_list: Vec<String>,
     pub instrument_tree: serde_json::Value,
-    /// Version et DOI de la base interne, lus dans datas/internal_database.json (affichés dans le rapport HTML)
+    /// Version and DOI of the internal database, read from datas/internal_database.json (shown in the HTML report)
     pub internal_db_version: String,
     pub internal_db_doi: String,
 }
@@ -45,11 +45,11 @@ impl GlobalState {
                 "COMMENT".to_string(), "ENTROPY".to_string(), "CLASSYFIRE_SUPERCLASS".to_string(), "CLASSYFIRE_CLASS".to_string(),
                 "CLASSYFIRE_SUBCLASS".to_string(), "NPCLASS_PATHWAY".to_string(), "NPCLASS_SUPERCLASS".to_string(),
                 "NPCLASS_CLASS".to_string(), "NUM PEAKS".to_string(), "PEAKS_LIST".to_string(),
-                // Clé interne, jamais écrite : autres champs qui décrivent l'instrument (MoNA « mass analyzer »,
-                // « chromatography type »...), lus par normalize_instruments_and_resolution puis retirés
+                // Internal key, never written: other fields describing the instrument (MoNA « mass analyzer »,
+                // « chromatography type »...), read by normalize_instruments_and_resolution then removed
                 crate::globals_vars::INSTRUMENT_HINTS_KEY.to_string(),
-                // Clé interne, jamais écrite : champs qui peuvent dire qu'un spectre est in silico (origin, tags et
-                // bibliothèque MoNA), lus par normalize_predicted puis retirés
+                // Internal key, never written: fields that can tell a spectrum is in silico (origin, tags and
+                // MoNA library), read by normalize_predicted then removed
                 crate::globals_vars::IN_SILICO_HINTS_KEY.to_string()
             ],
             instrument_tree: serde_json::Value::Null,

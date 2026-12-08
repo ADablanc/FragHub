@@ -1,28 +1,28 @@
-//! build_dataset : fabrique un jeu de données de test plus petit à partir d'un dossier d'entrée FragHub.
+//! build_dataset: builds a smaller test dataset from a FragHub input folder.
 //!
-//! Pour chaque fichier .msp, .mgf, .json et .csv du dossier, on garde une partie des spectres,
-//! tirés au hasard sur tout le fichier (donc représentatifs), et on l'écrit dans un fichier de
-//! même nom et de même format dans le dossier de sortie.
+//! For each .msp, .mgf, .json and .csv file of the folder, part of the spectra is kept,
+//! drawn at random over the whole file (hence representative), and written to a file with the
+//! same name and the same format in the output folder.
 //!
-//! Deux modes de tirage :
-//! - `--percent P` (défaut : 20) : chaque spectre est gardé avec une probabilité de P %.
-//!   Le tri se fait au fil de la lecture : rien n'est gardé en mémoire, même pour 20 % de 11 Go.
-//!   Le nombre gardé est proche de P % du total (tirage indépendant pour chaque spectre).
-//! - `--per-file N` : exactement N spectres par fichier (ou tous s'il y en a moins),
-//!   tirage "réservoir" uniforme. Les N spectres sont gardés en mémoire avant écriture.
+//! Two sampling modes:
+//! - `--percent P` (default: 20): each spectrum is kept with a probability of P %.
+//!   Selection happens while reading: nothing is kept in memory, even for 20 % of 11 GB.
+//!   The number kept is close to P % of the total (independent draw for each spectrum).
+//! - `--per-file N`: exactly N spectra per file (or all of them if there are fewer),
+//!   uniform "reservoir" sampling. The N spectra are kept in memory before writing.
 //!
-//! Les spectres sont recopiés OCTET POUR OCTET (aucune réécriture), dans leur ordre d'origine, et
-//! découpés avec les mêmes règles que les lecteurs de FragHub (scripts/fraghub_rust/src/convertors/loaders.rs) :
-//! - MSP  : un spectre = un bloc de lignes non vides, séparé par une ligne vide ;
-//! - MGF  : un spectre = toutes les lignes jusqu'à "END IONS" inclus ;
-//! - JSON : un spectre = un objet {...} de premier niveau (format tableau GNPS ou JSONL) ;
-//! - CSV  : la ligne d'en-tête + un enregistrement par spectre (les champs entre guillemets
-//!          sur plusieurs lignes sont gérés).
-//! Le tirage est reproductible : même graine (--seed) = même échantillon.
+//! Spectra are copied BYTE FOR BYTE (no rewriting), in their original order, and
+//! split with the same rules as the FragHub readers (scripts/fraghub_rust/src/convertors/loaders.rs):
+//! - MSP : one spectrum = a block of non-empty lines, separated by an empty line;
+//! - MGF : one spectrum = all lines up to "END IONS" included;
+//! - JSON: one spectrum = a top-level {...} object (GNPS array format or JSONL);
+//! - CSV : the header line + one record per spectrum (quoted fields
+//!          spanning several lines are handled).
+//! Sampling is reproducible: same seed (--seed) = same sample.
 //!
-//! Usage :
-//!   cargo run --release -- <dossier_entrée> [dossier_sortie] [--percent P | --per-file N] [--seed S]
-//! Par défaut : 20 % des spectres de chaque fichier, graine 42, sortie = "<dossier_entrée>-sample".
+//! Usage:
+//!   cargo run --release -- <input_folder> [output_folder] [--percent P | --per-file N] [--seed S]
+//! Default: 20 % of the spectra of each file, seed 42, output = "<input_folder>-sample".
 
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, BufWriter, Write};
@@ -30,10 +30,10 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 // ---------------------------------------------------------------------------
-// Tirage aléatoire reproductible (sans dépendance externe)
+// Reproducible random sampling (no external dependency)
 // ---------------------------------------------------------------------------
 
-/// Petit générateur pseudo-aléatoire (SplitMix64) : rapide, reproductible, suffisant pour un tirage.
+/// Small pseudo-random generator (SplitMix64): fast, reproducible, good enough for sampling.
 struct Rng(u64);
 
 impl Rng {
@@ -45,9 +45,9 @@ impl Rng {
         z ^ (z >> 31)
     }
 
-    /// Entier uniforme dans 0..=max.
+    /// Uniform integer in 0..=max.
     fn below_or_equal(&mut self, max: u64) -> u64 {
-        // Rejet pour éviter le biais du modulo
+        // Rejection to avoid the modulo bias
         let n = max.wrapping_add(1);
         if n == 0 {
             return self.next_u64();
@@ -61,14 +61,14 @@ impl Rng {
         }
     }
 
-    /// Nombre réel uniforme dans [0, 1).
+    /// Uniform real number in [0, 1).
     fn unit(&mut self) -> f64 {
         (self.next_u64() >> 11) as f64 / (1u64 << 53) as f64
     }
 }
 
 // ---------------------------------------------------------------------------
-// Écriture du fichier de sortie, selon le format
+// Writing the output file, according to the format
 // ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, PartialEq)]
@@ -79,14 +79,14 @@ enum Format {
     Csv,
 }
 
-/// Écrit les spectres retenus dans le fichier de sortie, avec les séparateurs du format.
+/// Writes the selected spectra to the output file, with the format's separators.
 struct OutWriter {
     w: BufWriter<File>,
     format: Format,
-    /// Fin de ligne du fichier d'origine (CRLF ou LF), pour écrire les séparateurs dans le même style
+    /// Line ending of the original file (CRLF or LF), to write the separators in the same style
     nl: &'static [u8],
     written: usize,
-    /// En-tête CSV (écrit avant le premier enregistrement)
+    /// CSV header (written before the first record)
     header: Vec<u8>,
     started: bool,
 }
@@ -127,9 +127,9 @@ impl OutWriter {
             Format::Msp => {
                 self.w.write_all(b)?;
                 if !b.ends_with(b"\n") {
-                    self.w.write_all(self.nl)?; // dernière ligne du fichier sans retour à la ligne
+                    self.w.write_all(self.nl)?; // last line of the file without a line break
                 }
-                self.w.write_all(self.nl)?; // ligne vide de séparation
+                self.w.write_all(self.nl)?; // empty separator line
             }
             Format::Mgf | Format::Csv => {
                 self.w.write_all(b)?;
@@ -158,32 +158,32 @@ impl OutWriter {
 }
 
 // ---------------------------------------------------------------------------
-// Sélection des spectres
+// Spectrum selection
 // ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy)]
 enum Mode {
-    /// Pourcentage de spectres (0 < p <= 100), tirage indépendant pour chacun
+    /// Percentage of spectra (0 < p <= 100), independent draw for each one
     Percent(f64),
-    /// Nombre fixe de spectres par fichier (tirage réservoir)
+    /// Fixed number of spectra per file (reservoir sampling)
     Count(usize),
 }
 
-/// Décide quels spectres garder. Les lecteurs de format l'appellent ainsi, pour chaque spectre :
-/// `begin()` (au début), `push()` (ses octets), puis `commit()` (spectre complet) ou `abort()`
-/// (faux spectre, par exemple une fin de fichier incomplète).
-/// La décision est prise dans `begin()` : un spectre non retenu n'est jamais copié en mémoire.
+/// Decides which spectra to keep. The format readers call it like this, for each spectrum:
+/// `begin()` (at the start), `push()` (its bytes), then `commit()` (complete spectrum) or `abort()`
+/// (not a real spectrum, e.g. an incomplete end of file).
+/// The decision is made in `begin()`: a spectrum that is not selected is never copied in memory.
 struct Selector {
     mode: Mode,
     rng: Rng,
     seen: u64,
     kept: usize,
-    /// Mode pourcentage : octets du spectre en cours, s'il est retenu
+    /// Percentage mode: bytes of the current spectrum, if it is selected
     current: Option<Vec<u8>>,
-    /// Mode nombre fixe : (numéro du spectre, octets) des spectres retenus
+    /// Fixed-number mode: (spectrum number, bytes) of the selected spectra
     slots: Vec<(u64, Vec<u8>)>,
     current_slot: Option<usize>,
-    /// Spectre remplacé par le spectre en cours, gardé de côté tant que celui-ci n'est pas complet
+    /// Spectrum replaced by the current spectrum, set aside as long as the latter is not complete
     evicted: Option<(u64, Vec<u8>)>,
 }
 
@@ -192,7 +192,7 @@ impl Selector {
         Selector { mode, rng: Rng(seed), seen: 0, kept: 0, current: None, slots: Vec::new(), current_slot: None, evicted: None }
     }
 
-    /// Début d'un nouveau spectre.
+    /// Start of a new spectrum.
     fn begin(&mut self) {
         let i = self.seen;
         self.seen += 1;
@@ -225,7 +225,7 @@ impl Selector {
         }
     }
 
-    /// Le spectre en cours est complet : il est validé (et écrit tout de suite en mode pourcentage).
+    /// The current spectrum is complete: it is validated (and written right away in percentage mode).
     fn commit(&mut self, out: &mut OutWriter) -> io::Result<()> {
         if let Some(buf) = self.current.take() {
             out.block(&buf)?;
@@ -236,21 +236,21 @@ impl Selector {
         Ok(())
     }
 
-    /// Le spectre en cours n'était pas un vrai spectre : on annule comme s'il n'avait pas existé.
+    /// The current spectrum was not a real spectrum: cancel as if it had never existed.
     fn abort(&mut self) {
         self.current = None;
         if let Some(slot) = self.current_slot.take() {
             match self.evicted.take() {
-                Some(old) => self.slots[slot] = old, // on remet le spectre remplacé
+                Some(old) => self.slots[slot] = old, // put back the replaced spectrum
                 None => {
-                    self.slots.pop(); // il venait d'être ajouté à la fin
+                    self.slots.pop(); // it had just been added at the end
                 }
             }
         }
         self.seen -= 1;
     }
 
-    /// Fin du fichier : en mode nombre fixe, écrit les spectres retenus dans leur ordre d'origine.
+    /// End of file: in fixed-number mode, writes the selected spectra in their original order.
     fn finish(mut self, mut out: OutWriter) -> io::Result<Sample> {
         if let Mode::Count(_) = self.mode {
             self.slots.sort_by_key(|(i, _)| *i);
@@ -264,17 +264,17 @@ impl Selector {
     }
 }
 
-/// Résultat de l'échantillonnage d'un fichier.
+/// Result of sampling one file.
 struct Sample {
     total: u64,
     kept: usize,
 }
 
 // ---------------------------------------------------------------------------
-// Outils de lecture
+// Reading helpers
 // ---------------------------------------------------------------------------
 
-/// Même test que les lecteurs FragHub : `line.trim()` (espaces Unicode compris).
+/// Same test as the FragHub readers: `line.trim()` (Unicode whitespace included).
 fn trimmed(line: &[u8]) -> std::borrow::Cow<'_, str> {
     match std::str::from_utf8(line) {
         Ok(s) => std::borrow::Cow::Borrowed(s.trim()),
@@ -282,7 +282,7 @@ fn trimmed(line: &[u8]) -> std::borrow::Cow<'_, str> {
     }
 }
 
-/// Fin de ligne utilisée par une ligne (CRLF ou LF).
+/// Line ending used by a line (CRLF or LF).
 fn newline_of(line: &[u8]) -> &'static [u8] {
     if line.ends_with(b"\r\n") { b"\r\n" } else { b"\n" }
 }
@@ -292,7 +292,7 @@ fn open_reader(path: &Path) -> io::Result<BufReader<File>> {
 }
 
 // ---------------------------------------------------------------------------
-// MSP : blocs de lignes non vides séparés par une ligne vide
+// MSP: blocks of non-empty lines separated by an empty line
 // ---------------------------------------------------------------------------
 fn sample_msp(input: &Path, output: &Path, mode: Mode, seed: u64) -> io::Result<Sample> {
     let mut reader = open_reader(input)?;
@@ -312,7 +312,7 @@ fn sample_msp(input: &Path, output: &Path, mode: Mode, seed: u64) -> io::Result<
         }
         if trimmed(&line).is_empty() {
             if in_block {
-                sel.commit(&mut out)?; // fin du spectre en cours
+                sel.commit(&mut out)?; // end of the current spectrum
             }
             in_block = false;
         } else {
@@ -324,13 +324,13 @@ fn sample_msp(input: &Path, output: &Path, mode: Mode, seed: u64) -> io::Result<
         }
     }
     if in_block {
-        sel.commit(&mut out)?; // dernier spectre, sans ligne vide après
+        sel.commit(&mut out)?; // last spectrum, without an empty line after it
     }
     sel.finish(out)
 }
 
 // ---------------------------------------------------------------------------
-// MGF : toutes les lignes jusqu'à "END IONS" inclus
+// MGF: all lines up to "END IONS" included
 // ---------------------------------------------------------------------------
 fn sample_mgf(input: &Path, output: &Path, mode: Mode, seed: u64) -> io::Result<Sample> {
     let mut reader = open_reader(input)?;
@@ -355,10 +355,10 @@ fn sample_mgf(input: &Path, output: &Path, mode: Mode, seed: u64) -> io::Result<
         sel.push(&line);
         if trimmed(&line) == "END IONS" {
             sel.commit(&mut out)?;
-            started = false; // le spectre suivant commence à la ligne d'après
+            started = false; // the next spectrum starts on the following line
         }
     }
-    // Comme FragHub : ce qui suit le dernier "END IONS" n'est pas un spectre.
+    // Like FragHub: what follows the last "END IONS" is not a spectrum.
     if started {
         sel.abort();
     }
@@ -366,7 +366,7 @@ fn sample_mgf(input: &Path, output: &Path, mode: Mode, seed: u64) -> io::Result<
 }
 
 // ---------------------------------------------------------------------------
-// JSON : objets {...} de premier niveau (même automate que load_spectrum_list_json)
+// JSON: top-level {...} objects (same automaton as load_spectrum_list_json)
 // ---------------------------------------------------------------------------
 fn sample_json(input: &Path, output: &Path, mode: Mode, seed: u64) -> io::Result<Sample> {
     let mut reader = open_reader(input)?;
@@ -381,7 +381,7 @@ fn sample_json(input: &Path, output: &Path, mode: Mode, seed: u64) -> io::Result
             break;
         }
         let n = buf.len();
-        // Début de l'objet en cours dans ce morceau (pour recopier ses octets d'un coup)
+        // Start of the current object in this chunk (to copy its bytes in one go)
         let mut start_in_chunk = if depth > 0 { Some(0) } else { None };
         for (pos, &b) in buf.iter().enumerate() {
             if depth == 0 && b == b'{' && !in_string {
@@ -414,13 +414,13 @@ fn sample_json(input: &Path, output: &Path, mode: Mode, seed: u64) -> io::Result
                 }
             }
         }
-        // Objet commencé mais pas fini dans ce morceau : on garde la partie déjà lue
+        // Object started but not finished in this chunk: keep the part already read
         if depth > 0 {
             sel.push(&buf[start_in_chunk.unwrap_or(0)..n]);
         }
         reader.consume(n);
     }
-    // Objet non terminé en fin de fichier : FragHub l'ignore, on fait pareil.
+    // Object not finished at end of file: FragHub ignores it, do the same.
     if depth > 0 {
         sel.abort();
     }
@@ -428,15 +428,15 @@ fn sample_json(input: &Path, output: &Path, mode: Mode, seed: u64) -> io::Result
 }
 
 // ---------------------------------------------------------------------------
-// CSV : en-tête + enregistrements (un champ entre guillemets peut contenir des retours à la ligne)
+// CSV: header + records (a quoted field can contain line breaks)
 // ---------------------------------------------------------------------------
 fn sample_csv(input: &Path, output: &Path, mode: Mode, seed: u64) -> io::Result<Sample> {
     let mut reader = open_reader(input)?;
     let mut out = OutWriter::create(output, Format::Csv)?;
     let mut sel = Selector::new(mode, seed);
     let mut header_done = false;
-    let mut record_open = false; // enregistrement en cours
-    let mut quotes_odd = false; // guillemets non refermés
+    let mut record_open = false; // record in progress
+    let mut quotes_odd = false; // unclosed quotes
     let mut line = Vec::with_capacity(4096);
     loop {
         line.clear();
@@ -455,7 +455,7 @@ fn sample_csv(input: &Path, output: &Path, mode: Mode, seed: u64) -> io::Result<
         }
         if !record_open {
             if trimmed(&line).is_empty() {
-                continue; // ligne vide entre deux enregistrements
+                continue; // empty line between two records
             }
             sel.begin();
             record_open = true;
@@ -468,7 +468,7 @@ fn sample_csv(input: &Path, output: &Path, mode: Mode, seed: u64) -> io::Result<
             record_open = false;
         }
     }
-    // Enregistrement entre guillemets jamais refermé : on le garde tel quel (le lecteur CSV décidera)
+    // Quoted record never closed: keep it as-is (the CSV reader will decide)
     if record_open {
         sel.commit(&mut out)?;
     }
@@ -476,7 +476,7 @@ fn sample_csv(input: &Path, output: &Path, mode: Mode, seed: u64) -> io::Result<
 }
 
 // ---------------------------------------------------------------------------
-// Programme principal
+// Main program
 // ---------------------------------------------------------------------------
 
 struct Args {
@@ -486,11 +486,11 @@ struct Args {
     seed: u64,
 }
 
-const USAGE: &str = "Usage : build_dataset <dossier_entrée> [dossier_sortie] [--percent P | --per-file N] [--seed S]
-  --percent P  : pourcentage de spectres gardés dans chaque fichier, tirés au hasard (défaut : 20)
-  --per-file N : nombre fixe de spectres gardés par fichier, tirés au hasard
-  --seed S     : graine du tirage aléatoire (défaut : 42)
-  Sortie par défaut : <dossier_entrée>-sample";
+const USAGE: &str = "Usage: build_dataset <input_folder> [output_folder] [--percent P | --per-file N] [--seed S]
+  --percent P  : percentage of spectra kept in each file, drawn at random (default: 20)
+  --per-file N : fixed number of spectra kept per file, drawn at random
+  --seed S     : seed of the random draw (default: 42)
+  Default output: <input_folder>-sample";
 
 fn parse_args() -> Result<Args, String> {
     let mut positional = Vec::new();
@@ -502,32 +502,32 @@ fn parse_args() -> Result<Args, String> {
             "-h" | "--help" => return Err(String::new()),
             "--percent" => {
                 if mode.is_some() {
-                    return Err("--percent et --per-file ne peuvent pas être utilisés ensemble".into());
+                    return Err("--percent and --per-file cannot be used together".into());
                 }
                 let p: f64 = it.next().map(|v| v.trim_end_matches('%').replace(',', "."))
                     .and_then(|v| v.parse().ok()).filter(|&v: &f64| v > 0.0 && v <= 100.0)
-                    .ok_or("--percent attend un nombre entre 0 (exclu) et 100, par exemple 20")?;
+                    .ok_or("--percent expects a number between 0 (excluded) and 100, for example 20")?;
                 mode = Some(Mode::Percent(p));
             }
             "--per-file" => {
                 if mode.is_some() {
-                    return Err("--percent et --per-file ne peuvent pas être utilisés ensemble".into());
+                    return Err("--percent and --per-file cannot be used together".into());
                 }
                 let k = it.next().and_then(|v| v.parse().ok()).filter(|&v| v > 0)
-                    .ok_or("--per-file attend un nombre entier > 0")?;
+                    .ok_or("--per-file expects an integer > 0")?;
                 mode = Some(Mode::Count(k));
             }
             "--seed" => {
-                seed = it.next().and_then(|v| v.parse().ok()).ok_or("--seed attend un nombre entier")?;
+                seed = it.next().and_then(|v| v.parse().ok()).ok_or("--seed expects an integer")?;
             }
-            _ if a.starts_with("--") => return Err(format!("option inconnue : {a}")),
+            _ if a.starts_with("--") => return Err(format!("unknown option: {a}")),
             _ => positional.push(PathBuf::from(a)),
         }
     }
     if positional.len() > 2 {
-        return Err("trop d'arguments".into());
+        return Err("too many arguments".into());
     }
-    let input = positional.first().cloned().ok_or("dossier d'entrée manquant")?;
+    let input = positional.first().cloned().ok_or("missing input folder")?;
     let output = match positional.get(1) {
         Some(p) => p.clone(),
         None => {
@@ -540,50 +540,50 @@ fn parse_args() -> Result<Args, String> {
 
 fn fmt_size(bytes: u64) -> String {
     let mb = bytes as f64 / (1024.0 * 1024.0);
-    if mb >= 1024.0 { format!("{:.2} Go", mb / 1024.0) } else { format!("{:.1} Mo", mb) }
+    if mb >= 1024.0 { format!("{:.2} GB", mb / 1024.0) } else { format!("{:.1} MB", mb) }
 }
 
 fn describe(mode: Mode) -> String {
     match mode {
-        Mode::Percent(p) => format!("{p} % des spectres de chaque fichier"),
-        Mode::Count(k) => format!("{k} spectres par fichier"),
+        Mode::Percent(p) => format!("{p} % of the spectra of each file"),
+        Mode::Count(k) => format!("{k} spectra per file"),
     }
 }
 
 fn run(args: &Args) -> Result<(), String> {
     if !args.input.is_dir() {
-        return Err(format!("dossier d'entrée introuvable : {}", args.input.display()));
+        return Err(format!("input folder not found: {}", args.input.display()));
     }
-    // Sécurité : ne jamais écrire dans le dossier d'entrée (on écraserait les originaux)
+    // Safety: never write into the input folder (the originals would be overwritten)
     let input_abs = fs::canonicalize(&args.input).map_err(|e| e.to_string())?;
-    fs::create_dir_all(&args.output).map_err(|e| format!("création de {} : {e}", args.output.display()))?;
+    fs::create_dir_all(&args.output).map_err(|e| format!("creating {}: {e}", args.output.display()))?;
     let output_abs = fs::canonicalize(&args.output).map_err(|e| e.to_string())?;
     if output_abs == input_abs || output_abs.starts_with(&input_abs) {
-        return Err("le dossier de sortie doit être en dehors du dossier d'entrée".into());
+        return Err("the output folder must be outside the input folder".into());
     }
 
     let mut files: Vec<PathBuf> = fs::read_dir(&args.input).map_err(|e| e.to_string())?
         .flatten().map(|e| e.path()).filter(|p| p.is_file()).collect();
     files.sort();
 
-    println!("Entrée  : {}", args.input.display());
-    println!("Sortie  : {}", args.output.display());
-    println!("Tirage  : {}, au hasard, graine {}\n", describe(args.mode), args.seed);
+    println!("Input   : {}", args.input.display());
+    println!("Output  : {}", args.output.display());
+    println!("Sampling: {}, at random, seed {}\n", describe(args.mode), args.seed);
 
-    let mut summary = format!("Échantillon créé par scripts/build_dataset\nSource : {}\nTirage : {}\nGraine : {}\n\n",
+    let mut summary = format!("Sample created by scripts/build_dataset\nSource: {}\nSampling: {}\nSeed: {}\n\n",
                               args.input.display(), describe(args.mode), args.seed);
     let start_all = Instant::now();
     let (mut total_in, mut total_out) = (0u64, 0u64);
     for path in &files {
         let name = path.file_name().unwrap().to_string_lossy().to_string();
-        // Même règle que FragHub (parsing_to_dict.rs) : extension en minuscules, sensible à la casse
+        // Same rule as FragHub (parsing_to_dict.rs): lowercase extension, case-sensitive
         let sampler: fn(&Path, &Path, Mode, u64) -> io::Result<Sample> =
             if name.ends_with(".msp") { sample_msp }
             else if name.ends_with(".mgf") { sample_mgf }
             else if name.ends_with(".json") { sample_json }
             else if name.ends_with(".csv") { sample_csv }
             else {
-                println!("  (ignoré, format non lu par FragHub) {name}");
+                println!("  (skipped, format not read by FragHub) {name}");
                 continue;
             };
         let out_path = args.output.join(&name);
@@ -597,21 +597,21 @@ fn run(args: &Args) -> Result<(), String> {
                 total_in += size_in;
                 total_out += size_out;
                 let pct = if s.total > 0 { 100.0 * s.kept as f64 / s.total as f64 } else { 0.0 };
-                let line = format!("{} / {} spectres ({:.1} %), {} ({:.1} s)",
+                let line = format!("{} / {} spectra ({:.1} %), {} ({:.1} s)",
                                    s.kept, s.total, pct, fmt_size(size_out), t.elapsed().as_secs_f64());
                 println!("{line}");
-                summary.push_str(&format!("{name} : {line}\n"));
+                summary.push_str(&format!("{name}: {line}\n"));
             }
             Err(e) => {
-                println!("ERREUR : {e}");
+                println!("ERROR: {e}");
                 let _ = fs::remove_file(&out_path);
-                summary.push_str(&format!("{name} : ERREUR {e}\n"));
+                summary.push_str(&format!("{name}: ERROR {e}\n"));
             }
         }
     }
-    // Résumé à côté des fichiers (extension .txt : ignorée par FragHub)
+    // Summary next to the files (.txt extension: ignored by FragHub)
     let _ = fs::write(args.output.join("_sample_info.txt"), &summary);
-    println!("\nTerminé en {:.1} s : {} → {}", start_all.elapsed().as_secs_f64(), fmt_size(total_in), fmt_size(total_out));
+    println!("\nDone in {:.1} s: {} → {}", start_all.elapsed().as_secs_f64(), fmt_size(total_in), fmt_size(total_out));
     Ok(())
 }
 
@@ -620,14 +620,14 @@ fn main() {
         Ok(a) => a,
         Err(msg) => {
             if !msg.is_empty() {
-                eprintln!("Erreur : {msg}\n");
+                eprintln!("Error: {msg}\n");
             }
             eprintln!("{USAGE}");
             std::process::exit(2);
         }
     };
     if let Err(e) = run(&args) {
-        eprintln!("Erreur : {e}");
+        eprintln!("Error: {e}");
         std::process::exit(1);
     }
 }

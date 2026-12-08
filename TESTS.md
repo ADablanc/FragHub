@@ -1,241 +1,241 @@
-# Tests de FragHub
+# FragHub tests
 
-Ce guide explique comment lancer les tests automatiques de FragHub, lire leur résultat et en écrire de nouveaux.
+This guide explains how to run the FragHub automated tests, read their result and write new ones.
 
-## Le principe
+## The principle
 
-Un **test unitaire** est une petite fonction qui appelle une fonction de FragHub avec une entrée choisie, puis
-vérifie le résultat. Par exemple :
+A **unit test** is a small function that calls a FragHub function with a chosen input, then
+checks the result. For example:
 
 ```python
-def test_charge_de_l_adduit():
+def test_adduct_charge():
     assert adduct_charge("[M+2H]2+") == 2
 ```
 
-Si le résultat n'est pas celui attendu, le test **échoue** et dit ce qu'il a obtenu.
+If the result is not the expected one, the test **fails** and says what it got.
 
-- On écrit un test par comportement important, et en particulier un test pour chaque bug corrigé, avec l'exemple
-  réel qui l'avait révélé : le bug ne peut plus revenir sans qu'on le voie.
-- Tous les tests se lancent d'un coup, en quelques secondes. On les lance après chaque modification et avant chaque
-  commit : si une correction en casse une autre, un test le montre tout de suite. C'est le filet de
-  **non-régression**.
-- Un test ne touche jamais aux vraies données. Il fabrique ses petites entrées dans un dossier temporaire, effacé
-  ensuite, et n'utilise pas Internet : un petit serveur local remplace Zenodo quand il faut.
+- Write one test per important behaviour, and in particular one test for each fixed bug, with the real example
+  that revealed it: the bug cannot come back unnoticed.
+- All tests run at once, in a few seconds. Run them after each change and before each
+  commit: if a fix breaks something else, a test shows it right away. This is the
+  **non-regression** safety net.
+- A test never touches the real data. It builds its small inputs in a temporary folder, deleted
+  afterwards, and does not use the Internet: a small local server replaces Zenodo when needed.
 
-Il y a trois sortes de tests, du plus petit au plus large :
+There are three kinds of tests, from the smallest to the widest:
 
-| Sorte | Ce qu'il vérifie | Durée |
+| Kind | What it checks | Duration |
 |---|---|---|
-| Test unitaire | une fonction, avec une entrée choisie | quelques millisecondes |
-| Test du moteur complet (`tests/test_pipeline.py`) | un run entier, de la lecture à l'écriture, sur quelques spectres écrits à la main | moins d'une seconde par run |
-| Test de bout en bout (`tests/test_bout_en_bout.py`) | tout FragHub sur de vraies données, comparé à une sortie de référence | moins d'une minute |
+| Unit test | one function, with a chosen input | a few milliseconds |
+| Complete engine test (`tests/test_pipeline.py`) | a whole run, from reading to writing, on a few hand-written spectra | less than a second per run |
+| End-to-end test (`tests/test_end_to_end.py`) | the whole of FragHub on real data, compared with a reference output | less than a minute |
 
-FragHub a trois langages, donc trois outils :
+FragHub has three languages, hence three tools:
 
-| Partie | Outil | Où sont les tests |
+| Part | Tool | Where the tests are |
 |---|---|---|
-| Moteur Rust (`scripts/fraghub_rust`) | `cargo test` | dans chaque fichier `.rs`, à la fin, dans le bloc `#[cfg(test)] mod tests` |
-| Python (`scripts/`, scripts de build) | `pytest` | dossier `tests/`, fichiers `test_*.py` |
-| Interface (`GUI/`) | `vitest` | dossier `GUI/tests/`, fichiers `*.test.js` |
+| Rust engine (`scripts/fraghub_rust`) | `cargo test` | in each `.rs` file, at the end, in the `#[cfg(test)] mod tests` block |
+| Python (`scripts/`, build scripts) | `pytest` | `tests/` folder, `test_*.py` files |
+| Interface (`GUI/`) | `vitest` | `GUI/tests/` folder, `*.test.js` files |
 
-## Ce qu'il faut installer (une seule fois)
+## What to install (once)
 
-Les mêmes outils que pour compiler FragHub depuis le code source (voir `documentation/Documentation.md`) :
-- Rust (`cargo`) et RDKit C++ dans `~/rdkit_cpp`, ou dans le dossier donné par la variable `RDKIT_PREFIX` ;
-- l'environnement Python du projet : `uv sync` à la racine. Il installe aussi `pytest` et ce que les tests
-  utilisent (groupe `dev` du `pyproject.toml`). `uv sync` peut recompiler le module Rust, ce qui prend quelques
-  minutes ;
-- pour l'interface : Node.js, puis `npm install` dans `GUI/`. Il installe aussi Vitest et les outils de test
-  (`devDependencies` du `package.json`).
+The same tools as for building FragHub from source (see `documentation/Documentation.md`):
+- Rust (`cargo`) and RDKit C++ in `~/rdkit_cpp`, or in the folder given by the `RDKIT_PREFIX` variable;
+- the project's Python environment: `uv sync` at the root. It also installs `pytest` and what the tests
+  use (`dev` group of `pyproject.toml`). `uv sync` may recompile the Rust module, which takes a few
+  minutes;
+- for the interface: Node.js, then `npm install` in `GUI/`. It also installs Vitest and the test tools
+  (`devDependencies` of `package.json`).
 
-## Lancer les tests
+## Running the tests
 
-Depuis la racine du dépôt :
+From the root of the repository:
 
 ```powershell
-python run_tests.py                 # tout
-python run_tests.py --rust          # seulement le moteur Rust
-python run_tests.py --python        # seulement les tests Python
-python run_tests.py --gui           # seulement l'interface
-python run_tests.py --rust adduit   # seulement les tests dont le nom contient « adduit »
+python run_tests.py                 # everything
+python run_tests.py --rust          # only the Rust engine
+python run_tests.py --python        # only the Python tests
+python run_tests.py --gui           # only the interface
+python run_tests.py --rust adduct   # only the tests whose name contains "adduct"
 ```
 
-Sous Windows, utiliser le Python du projet : `.\.venv\Scripts\python.exe run_tests.py`.
+On Windows, use the project's Python: `.\.venv\Scripts\python.exe run_tests.py`.
 
-`run_tests.py` règle lui-même ce dont les tests ont besoin, il n'y a rien à taper avant :
-- **Windows** : les DLL de RDKit C++ et de Python (`python3xx.dll`) sont mises en tête du PATH. RDKit C++ est placé
-  avant tout autre RDKit, par exemple celui d'un environnement conda, qui a des DLL du même nom.
-- **macOS / Linux** : l'édition de liens avec `libpython`, que PyO3 ne fait pas pour un module Python.
+`run_tests.py` sets up what the tests need by itself, there is nothing to type beforehand:
+- **Windows**: the RDKit C++ and Python (`python3xx.dll`) DLLs are put at the front of the PATH. RDKit C++ is placed
+  before any other RDKit, for example one from a conda environment, which has DLLs with the same name.
+- **macOS / Linux**: linking against `libpython`, which PyO3 does not do for a Python module.
 
-La première fois, `cargo test` compile tout le moteur en mode test : plusieurs minutes. Ensuite, seuls les
-fichiers modifiés sont recompilés.
+The first time, `cargo test` compiles the whole engine in test mode: several minutes. Afterwards, only the
+modified files are recompiled.
 
-On peut aussi lancer chaque outil à la main :
-- `cd scripts/fraghub_rust` puis `cargo test --lib`, une fois le PATH réglé comme ci-dessus ;
-- `python -m pytest` depuis la racine, avec le Python du `.venv` ;
-- `python -m pytest tests/test_internal_database.py -v` pour un seul fichier, en listant chaque test.
+Each tool can also be run by hand:
+- `cd scripts/fraghub_rust` then `cargo test --lib`, once the PATH is set as above;
+- `python -m pytest` from the root, with the `.venv` Python;
+- `python -m pytest tests/test_internal_database.py -v` for a single file, listing each test.
 
-## Lire le résultat
+## Reading the result
 
-À la fin, `run_tests.py` affiche une ligne par partie :
-
-```
-✔ rust : tous les tests passent
-✘ python : au moins un test échoue (voir plus haut)
-```
-
-Plus haut, chaque outil donne le détail de ce qui a échoué. Pour pytest :
+At the end, `run_tests.py` prints one line per part:
 
 ```
-FAILED tests/test_internal_database.py::test_reprise_apres_coupure
+✔ rust: all tests pass
+✘ python: at least one test fails (see above)
+```
+
+Further up, each tool gives the details of what failed. For pytest:
+
+```
+FAILED tests/test_internal_database.py::test_resume_after_interruption
     assert handler.requests == ["bytes=1500-"]
 E   AssertionError: assert [None] == ['bytes=1500-']
 ```
 
-- La première ligne donne le fichier et le nom du test.
-- La ligne `assert` est la vérification qui a échoué.
-- La ligne `E` donne ce qui a été obtenu, à gauche, et ce qui était attendu, à droite.
+- The first line gives the file and the name of the test.
+- The `assert` line is the check that failed.
+- The `E` line gives what was obtained, on the left, and what was expected, on the right.
 
-Pour cargo :
+For cargo:
 
 ```
----- normalizer::normalize_name::tests::energie_lue_dans_le_commentaire stdout ----
+---- normalizer::normalize_name::tests::energy_read_from_the_comment stdout ----
 assertion `left == right` failed
   left: "30"
  right: "30 eV"
 ```
 
-Ici, `left` est la valeur obtenue et `right` la valeur attendue.
+Here, `left` is the value obtained and `right` the expected value.
 
-Un test qui échoue veut dire l'une de ces deux choses :
-- **soit le code a changé de comportement sans le vouloir** : il faut corriger le code ;
-- **soit le changement est voulu** : il faut alors mettre le test à jour, en le disant dans le commit.
+A failing test means one of two things:
+- **either the code changed behaviour unintentionally**: the code must be fixed;
+- **or the change is intended**: the test must then be updated, saying so in the commit.
 
-Les tests marqués `ignored` dans la sortie de cargo ont besoin de la vraie base interne (1 Go) et ne se lancent pas
-par défaut. Pour les lancer : `cargo test --lib -- --ignored`, avec le PATH réglé.
+Tests marked `ignored` in the cargo output need the real internal database (1 GB) and do not run
+by default. To run them: `cargo test --lib -- --ignored`, with the PATH set.
 
-## Le test de bout en bout
+## The end-to-end test
 
-`tests/test_bout_en_bout.py` fait tourner **tout FragHub** sur un petit jeu d'entrée réel (`tests/data/bout_en_bout/entree` :
-quelques spectres de chaque source et de chaque format, plus un tirage aléatoire dans les fichiers d'origine). Il
-compare ensuite **chaque fichier de sortie, octet par octet**, à une sortie de référence enregistrée
-(`tests/data/bout_en_bout/reference`). C'est lui qui garantit qu'une modification ne change pas un résultat sans qu'on
-le voie.
+`tests/test_end_to_end.py` runs **the whole of FragHub** on a small real input set (`tests/data/end_to_end/input`:
+a few spectra from each source and each format, plus a random draw from the original files). It
+then compares **each output file, byte for byte**, with a recorded reference output
+(`tests/data/end_to_end/reference`). This is what guarantees that a change does not alter a result
+unnoticed.
 
-- Il a besoin de la vraie base interne, et prend moins d'une minute (surtout le chargement de la base). Sans la
-  base, il est sauté. Pour lancer les autres tests sans lui : `python run_tests.py --fast`.
-- S'il échoue, il donne le fichier qui diffère et les premières lignes différentes (`-` : référence, `+` : obtenu).
-- Si le changement est **voulu** (correction d'un bug, nouvelle version de la base), on régénère la référence, on
-  regarde les différences avec git, puis on la commite avec la modification :
+- It needs the real internal database, and takes less than a minute (mostly loading the database). Without the
+  database, it is skipped. To run the other tests without it: `python run_tests.py --fast`.
+- If it fails, it gives the file that differs and the first differing lines (`-`: reference, `+`: actual).
+- If the change is **intended** (bug fix, new database version), regenerate the reference,
+  look at the differences with git, then commit it together with the change:
 
 ```powershell
-python -m pytest tests/test_bout_en_bout.py --update-reference
-git diff --stat tests/data/bout_en_bout/reference
+python -m pytest tests/test_end_to_end.py --update-reference
+git diff --stat tests/data/end_to_end/reference
 ```
 
-## Les tests du moteur complet
+## The complete engine tests
 
-`tests/test_pipeline.py` lance le moteur (`fraghub_rust.main_orchestrator`, comme le fait `FragHub.py`) sur de très
-petits fichiers que le test écrit lui-même. La base interne est une **mini-base de deux molécules** (caféine,
-quercétine) fabriquée par le test : pas besoin de la vraie base, et un run prend moins d'une seconde.
+`tests/test_pipeline.py` runs the engine (`fraghub_rust.main_orchestrator`, as `FragHub.py` does) on very
+small files that the test writes itself. The internal database is a **mini database of two molecules** (caffeine,
+quercetin) built by the test: no need for the real database, and a run takes less than a second.
 
-Chaque test vérifie un résultat précis, par exemple :
-- le même spectre écrit en MSP, MGF, JSON, JSONL et CSV donne les mêmes pics et les mêmes champs ;
-- chaque motif de suppression envoie le spectre dans le bon fichier de `DELETED_SPECTRUMS` ;
-- chacune des douze bibliothèques (POS / NEG × LC / GC / DI × expérimental / in silico) reçoit son spectre ; les spectres DI sont écrits dans les fichiers LC (pas de fichier DI) ;
-- un deuxième run sur le même dossier n'ajoute que les nouveaux spectres ; un arrêt remet le dossier comme avant ;
-- un filtre désactivé ne supprime plus rien.
+Each test checks a precise result, for example:
+- the same spectrum written in MSP, MGF, JSON, JSONL and CSV gives the same peaks and the same fields;
+- each deletion reason sends the spectrum to the right `DELETED_SPECTRUMS` file;
+- each of the twelve libraries (POS / NEG × LC / GC / DI × experimental / in silico) receives its spectrum; DI spectra are written to the LC files (no DI file);
+- a second run on the same folder only adds the new spectra; a stop restores the folder as it was;
+- a disabled filter no longer deletes anything.
 
-Pour ajouter un cas, on écrit le spectre avec `msp(...)`, `mgf(...)`, `json_object(...)` ou `csv_file(...)`, on
-lance `run_ok(...)`, puis on regarde `result.kept` (spectres écrits) et `result.deleted` (spectres supprimés) :
+To add a case, write the spectrum with `msp(...)`, `mgf(...)`, `json_object(...)` or `csv_file(...)`,
+call `run_ok(...)`, then look at `result.kept` (written spectra) and `result.deleted` (deleted spectra):
 
 ```python
-def test_adduit_lu_dans_le_nom(engine, tmp_path):
-    source = write(tmp_path, "a.msp", msp("ESSAI_1", Name="Caffeine [M+Na]+", Precursor_type=None, PrecursorMZ="217.0696"))
+def test_adduct_read_from_name(engine, tmp_path):
+    source = write(tmp_path, "a.msp", msp("TEST_1", Name="Caffeine [M+Na]+", Precursor_type=None, PrecursorMZ="217.0696"))
     result = run_ok(engine, tmp_path / "out", [source])
-    assert result.kept["ESSAI_1"]["PRECURSORTYPE"] == "[M+Na]+"
+    assert result.kept["TEST_1"]["PRECURSORTYPE"] == "[M+Na]+"
 ```
 
-- `msp("ESSAI_1", ...)` part d'un spectre correct de caféine, d'identifiant `ESSAI_1` ; chaque argument remplace
-  une ligne, `None` la retire.
-- L'identifiant ne doit pas être une valeur que FragHub prend pour un champ vide (`X`, `NA`, `0`…).
-- Deux spectres d'essai n'ont jamais les mêmes pics (sinon l'un serait supprimé comme doublon de l'autre), sauf si
-  on donne `peaks=` soi-même.
+- `msp("TEST_1", ...)` starts from a correct caffeine spectrum, with identifier `TEST_1`; each argument replaces
+  a line, `None` removes it.
+- The identifier must not be a value that FragHub takes for an empty field (`X`, `NA`, `0`…).
+- Two test spectra never have the same peaks (otherwise one would be deleted as a duplicate of the other), unless
+  you give `peaks=` yourself.
 
-### Le moteur compilé doit être à jour
+### The compiled engine must be up to date
 
-Les tests Python qui lancent le moteur (`test_pipeline.py`, `test_bout_en_bout.py`) utilisent le moteur **compilé**
-installé dans `.venv`, pas les sources Rust. Après une modification du Rust, il faut donc recompiler :
+The Python tests that run the engine (`test_pipeline.py`, `test_end_to_end.py`) use the **compiled** engine
+installed in `.venv`, not the Rust sources. After a change to the Rust code, you must therefore recompile:
 
 ```powershell
 python build_backend.py --rust-only
 ```
 
-Sinon ces tests vérifieraient l'ancien code. Pour l'éviter, ils **s'arrêtent** si un fichier de
-`scripts/fraghub_rust/src` est plus récent que le moteur installé, en donnant le nom du fichier. La première ligne
-de pytest donne la date de compilation du moteur. Si seuls des tests Rust ont changé (le code de FragHub est le
-même), on peut passer outre : `python -m pytest --allow-stale-engine`.
+Otherwise these tests would check the old code. To avoid that, they **stop** if a file of
+`scripts/fraghub_rust/src` is newer than the installed engine, giving the name of the file. The first line
+of pytest gives the build date of the engine. If only Rust tests changed (the FragHub code is the
+same), you can override this: `python -m pytest --allow-stale-engine`.
 
-Les tests Rust (`cargo test`) compilent toujours les sources : ils ne sont pas concernés.
+The Rust tests (`cargo test`) always compile the sources: they are not affected.
 
-## Les tests de l'interface
+## The interface tests
 
-`GUI/tests/` contient les tests de l'interface Nuxt / Vuetify, lancés par Vitest (`npm test` dans `GUI/`, ou
-`python run_tests.py --gui`). Chaque composant est monté dans un faux navigateur (happy-dom), avec Vuetify et les
-fonctions de Nuxt, mais **sans Electron ni serveur Python** : les fenêtres de choix de fichiers d'Electron
-(`window.electronAPI`), le serveur (`fetch`) et le socket de progression (`socket.io-client`) sont remplacés par des
-faux qui donnent des réponses connues. Durée : quelques secondes.
+`GUI/tests/` contains the tests of the Nuxt / Vuetify interface, run by Vitest (`npm test` in `GUI/`, or
+`python run_tests.py --gui`). Each component is mounted in a fake browser (happy-dom), with Vuetify and the
+Nuxt functions, but **without Electron or the Python server**: the Electron file-selection windows
+(`window.electronAPI`), the server (`fetch`) and the progress socket (`socket.io-client`) are replaced by
+fakes that give known answers. Duration: a few seconds.
 
-| Fichier | Ce qu'il vérifie |
+| File | What it checks |
 |---|---|
-| `onglets.test.js` | chaque onglet : chaque interrupteur et chaque champ change le bon réglage, et lui seul ; valeurs par défaut ; choix des fichiers et du dossier ; remise à zéro du projet seulement pour un dossier FragHub |
-| `progression.test.js` | écran de progression : messages du serveur (étapes, suppressions, avancement), tâche figée en vert, message perdu ou en retard, fin du run et rapport HTML, bouton STOP |
-| `application.test.js` | fenêtre principale : onglets, réglages par défaut, START envoie tous les réglages au serveur, message et retour aux réglages si le serveur refuse ou ne répond pas, START bloqué par une saisie invalide |
-| `decimal.test.js` | lecture des nombres saisis (virgule décimale, saisies refusées) et des messages d'erreur du serveur |
+| `tabs.test.js` | each tab: each switch and each field changes the right setting, and only that one; default values; choice of files and folder; project reset only for a FragHub folder |
+| `progress.test.js` | progress screen: server messages (steps, deletions, progress), task frozen in green, lost or late message, end of run and HTML report, STOP button |
+| `application.test.js` | main window: tabs, default settings, START sends all settings to the server, message and return to the settings if the server refuses or does not answer, START blocked by an invalid entry |
+| `decimal.test.js` | reading of typed numbers (decimal comma, rejected entries) and of the server error messages |
 
-`tests/test_interface.py` (pytest) vérifie le lien avec le Python : chaque réglage de l'interface est attendu par
-le serveur (et inversement), et l'interface et la ligne de commande ont les mêmes valeurs par défaut.
+`tests/test_interface.py` (pytest) checks the link with Python: each interface setting is expected by
+the server (and vice versa), and the interface and the command line have the same default values.
 
-Exemple de test d'un onglet :
+Example of a tab test:
 
 ```js
-it('chaque interrupteur ne change que son format', async () => {
-  const w = await mountSuspended(OutputSettingTab)        // monte l'onglet
+it('each switch only changes its own format', async () => {
+  const w = await mountSuspended(OutputSettingTab)        // mounts the tab
   await w.findAll('input[type="checkbox"]')[0].setValue(false)
-  expect(parameters.value.csv).toBe(0.0)                   // réglage envoyé au serveur
+  expect(parameters.value.csv).toBe(0.0)                   // setting sent to the server
 })
 ```
 
-- `mountSuspended` monte un composant avec Nuxt et Vuetify ; `w.find(...)` / `w.findAll(...)` cherchent un élément,
-  `setValue`, `trigger('click')` agissent dessus, `w.text()` donne le texte affiché.
-- `resetParameters()` (dans `GUI/tests/outils.js`) remet les réglages partagés à leurs valeurs par défaut avant
-  chaque test.
-- Les tests de l'interface ne testent pas Electron (`GUI/electron/main.js` : fenêtres, lancement du serveur).
+- `mountSuspended` mounts a component with Nuxt and Vuetify; `w.find(...)` / `w.findAll(...)` look for an element,
+  `setValue`, `trigger('click')` act on it, `w.text()` gives the displayed text.
+- `resetParameters()` (in `GUI/tests/helpers.js`) resets the shared settings to their default values before
+  each test.
+- The interface tests do not test Electron (`GUI/electron/main.js`: windows, server startup).
 
-## Écrire un test
+## Writing a test
 
-### En Python
+### In Python
 
-Créer, ou compléter, un fichier `tests/test_<module>.py`. Chaque fonction dont le nom commence par `test_` est un
-test :
+Create, or extend, a `tests/test_<module>.py` file. Each function whose name starts with `test_` is a
+test:
 
 ```python
 import internal_database as idb
 
-def test_dossier_vide_compte_comme_absent(tmp_path):
+def test_empty_folder_counts_as_missing(tmp_path):
     ref = {"files": [{"name": "part_0000.parquet", "size": 10}]}
     (tmp_path / "datas" / "internal_databases.parquet").mkdir(parents=True)
     assert idb.local_state(str(tmp_path), ref) == "absente"
 ```
 
-- `tmp_path` est un dossier temporaire neuf, fourni par pytest à tout test qui le demande en paramètre.
-- `pytest.raises(Erreur, match="texte")` vérifie qu'une erreur est bien levée, avec le bon message.
-- `monkeypatch` remplace une fonction le temps d'un test (par exemple `time.sleep`, pour ne pas attendre).
-- Les réglages communs et le petit serveur HTTP local sont dans `tests/conftest.py`.
+- `tmp_path` is a fresh temporary folder, provided by pytest to any test that asks for it as a parameter.
+- `pytest.raises(Error, match="text")` checks that an error is indeed raised, with the right message.
+- `monkeypatch` replaces a function for the duration of a test (for example `time.sleep`, so as not to wait).
+- The shared settings and the small local HTTP server are in `tests/conftest.py`.
 
-### En Rust
+### In Rust
 
-À la fin du fichier `.rs` du module testé (exemple réel, `normalizer/normalize_ms_level.rs`) :
+At the end of the `.rs` file of the tested module (real example, `normalizer/normalize_ms_level.rs`):
 
 ```rust
 #[cfg(test)]
@@ -243,7 +243,7 @@ mod tests {
     use super::*;
     use std::collections::HashMap;
 
-    // Petite aide : niveau MS lu à partir d'une seule valeur brute
+    // Small helper: MS level read from a single raw value
     fn level(raw: &str) -> String {
         let mut m = HashMap::new();
         m.insert("MSLEVEL".to_string(), raw.to_string());
@@ -251,46 +251,46 @@ mod tests {
     }
 
     #[test]
-    fn niveau_ms_reduit_au_chiffre() {
+    fn ms_level_reduced_to_the_digit() {
         assert_eq!(level("MS2"), "2");
         assert_eq!(level("MS2/MS3"), "2-3");
     }
 }
 ```
 
-- `#[cfg(test)]` : ce bloc n'est compilé que pour les tests, jamais dans FragHub lui-même.
-- `use super::*;` donne accès à tout le module, y compris à ses fonctions privées.
-- `assert_eq!(obtenu, attendu)` et `assert!(condition, "message")` sont les vérifications.
-- Fonction qui prend le jeton `py: Python` (lecteurs, tri, étapes du pipeline) : l'appeler dans
-  `crate::loaders::test_support::with_py(|py| ...)`, qui démarre l'interpréteur Python des tests. Les callbacks de
-  progression peuvent rester à `None`.
-- Fichier d'entrée de test : `crate::loaders::test_support::temp_file("nom_du_test", "lib.mgf", contenu)`.
-- Test qui demande l'arrêt (`crate::stop::request()`) : prendre d'abord `crate::stop::TEST_LOCK`, comme le test de
-  `stop.rs`. Pendant les tests, un arrêt demandé n'est vu que par le test qui l'a demandé : les autres tests, qui
-  tournent en même temps, ne sont pas interrompus.
+- `#[cfg(test)]`: this block is compiled only for the tests, never into FragHub itself.
+- `use super::*;` gives access to the whole module, including its private functions.
+- `assert_eq!(actual, expected)` and `assert!(condition, "message")` are the checks.
+- Function that takes the `py: Python` token (readers, sorting, pipeline steps): call it inside
+  `crate::loaders::test_support::with_py(|py| ...)`, which starts the Python interpreter of the tests. The progress
+  callbacks can stay `None`.
+- Test input file: `crate::loaders::test_support::temp_file("test_name", "lib.mgf", content)`.
+- Test that requests a stop (`crate::stop::request()`): first take `crate::stop::TEST_LOCK`, like the test in
+  `stop.rs`. During the tests, a requested stop is seen only by the test that requested it: the other tests, which
+  run at the same time, are not interrupted.
 
-### Les règles
+### The rules
 
-- **Un test, un comportement**, avec un nom qui le dit : `inchi_valide_pas_remplacee_par_une_valeur_qui_n_en_est_pas_une`.
-- **Des exemples réels** quand il y en a : un extrait du fichier MoNA ou GNPS qui a posé problème, avec son
-  identifiant (`MoNA022204`) dans un commentaire.
-- **Indépendant** : un test ne dépend ni d'un autre test, ni de l'ordre, ni de la machine. Il n'utilise ni
-  Internet, ni la vraie base, ni les données de `DATAS/`.
-- **Rapide** : moins d'une seconde.
-- **Un bug corrigé = un test** qui échouait avant la correction et passe après.
+- **One test, one behaviour**, with a name that says it: `valid_inchi_not_replaced_by_a_value_that_is_not_one`.
+- **Real examples** when there are some: an excerpt of the MoNA or GNPS file that caused a problem, with its
+  identifier (`MoNA022204`) in a comment.
+- **Independent**: a test depends neither on another test, nor on the order, nor on the machine. It uses neither
+  the Internet, nor the real database, nor the data of `DATAS/`.
+- **Fast**: less than a second.
+- **One fixed bug = one test** that failed before the fix and passes after it.
 
-## Quand les lancer
+## When to run them
 
-- après chaque modification du code, au moins la partie concernée (`--rust` ou `--python`) ;
-- avant chaque commit et avant chaque fusion de branche : `python run_tests.py`.
+- after each code change, at least the relevant part (`--rust` or `--python`);
+- before each commit and before each branch merge: `python run_tests.py`.
 
-## Dépannage
+## Troubleshooting
 
 | Message | Cause | Solution |
 |---|---|---|
-| `STATUS_DLL_NOT_FOUND` (`0xc0000135`) | `cargo test` lancé à la main sans le PATH | passer par `run_tests.py` |
-| `RDKit C++ introuvable` | RDKit C++ n'est pas dans `~/rdkit_cpp` | l'installer, ou donner son dossier dans `RDKIT_PREFIX` |
-| `No module named pytest` (ou `httpx`, `pyarrow`) | outils de test pas installés | `uv sync` à la racine |
-| `Outils de test de l'interface absents` | Vitest pas installé | `npm install` dans `GUI/` |
-| `Environnement .venv introuvable` | projet jamais installé | `uv sync` à la racine |
-| `Le moteur Rust installé (...) est plus ancien que ...` | source Rust modifiée depuis la dernière compilation | `python build_backend.py --rust-only` |
+| `STATUS_DLL_NOT_FOUND` (`0xc0000135`) | `cargo test` run by hand without the PATH | go through `run_tests.py` |
+| `RDKit C++ not found` | RDKit C++ is not in `~/rdkit_cpp` | install it, or give its folder in `RDKIT_PREFIX` |
+| `No module named pytest` (or `httpx`, `pyarrow`) | test tools not installed | `uv sync` at the root |
+| `Interface test tools missing` | Vitest not installed | `npm install` in `GUI/` |
+| `Environment .venv not found` | project never installed | `uv sync` at the root |
+| `The installed Rust engine (...) is older than ...` | Rust source modified since the last build | `python build_backend.py --rust-only` |

@@ -1,5 +1,5 @@
 // src/writers/csv_writer.rs
-//! Écriture des fichiers CSV (séparateur « ; »).
+//! Writing of the CSV files (separator « ; »).
 use pyo3::prelude::*;
 use crate::spectrum::Spectrum;
 use std::borrow::Borrow;
@@ -13,24 +13,24 @@ use std::sync::Arc;
 
 use super::{WRITE_CHUNK, WRITE_CHUNKS_PER_ROUND};
 
-/// Regroupe les fonctions d'écriture hautement optimisées pour générer les fichiers CSV.
+/// Groups the highly optimized writing functions that generate the CSV files.
 ///
 /// # Arguments
-/// * `py` (Python) : Token d'accès au GIL.
-/// * `libs` (&Libraries) : les 12 bibliothèques ; écrites en 8 fichiers, la DI avec le LC (Libraries::output_tables).
-/// * `ordered_columns` (Vec<String>) : Liste ordonnée des colonnes du CSV.
-/// * `output_directory` (&str) : Dossier cible.
-/// * `update` (bool) : Indicateur pour savoir s'il faut écraser ou ajouter (append) au fichier existant.
-/// * `progress_callback`, `total_items_callback`, `prefix_callback`, `item_type_callback` : Callbacks UI.
+/// * `py` (Python): GIL access token.
+/// * `libs` (&Libraries): the 12 libraries; written into 8 files, DI with LC (Libraries::output_tables).
+/// * `ordered_columns` (Vec<String>): ordered list of the CSV columns.
+/// * `output_directory` (&str): target folder.
+/// * `update` (bool): flag telling whether to overwrite or append to the existing file.
+/// * `progress_callback`, `total_items_callback`, `prefix_callback`, `item_type_callback`: UI callbacks.
 ///
 /// # Returns
-/// * `PyResult<()>` : Succès ou erreur IO.
+/// * `PyResult<()>`: success or IO error.
 #[allow(clippy::too_many_arguments)]
 pub fn writting_csv_processing(
     py: Python, libs: &crate::splitter::Libraries, ordered_columns: Vec<String>, output_directory: &str, update: bool, progress_callback: Option<PyObject>, total_items_callback: Option<PyObject>, prefix_callback: Option<PyObject>, item_type_callback: Option<PyObject>,
 ) -> PyResult<()> {
 
-    // Injection directe (DI) écrite avec le LC : pas de fichier DI (le rapport garde LC et DI séparés)
+    // Direct injection (DI) written with LC: no DI file (the report keeps LC and DI separate)
     let out = libs.output_tables();
     let tasks: Vec<(&[&Spectrum], &str, &str)> = vec![
         (&out.pos_lc, "POS_LC.csv", "POS"),
@@ -51,7 +51,7 @@ pub fn writting_csv_processing(
     if let Some(cb) = &total_items_callback { cb.call1(py, (total_items, 0))?; }
 
     let global_processed = Arc::new(AtomicUsize::new(0));
-    // Octets écrits sur le disque, envoyés avec le nombre de spectres : affichés en MB / GB et MB/s / GB/s
+    // Bytes written to disk, sent with the number of spectra: shown in MB / GB and MB/s / GB/s
     let global_bytes = Arc::new(AtomicU64::new(0));
     let progress_cb = progress_callback.clone();
     let prefix_cb = prefix_callback.clone();
@@ -88,13 +88,13 @@ pub fn writting_csv_processing(
     Ok(())
 }
 
-/// Cellules d'une ligne CSV pour un spectre (code inchangé, sorti de writting_csv_processing).
+/// Cells of a CSV row for a spectrum (unchanged code, taken out of writting_csv_processing).
 fn csv_row(spec: &Spectrum, ordered_columns: &[String]) -> Vec<String> {
     let mut row = Vec::with_capacity(ordered_columns.len());
     for col in ordered_columns {
         let mut cell_val = String::new();
         if col == "PEAKS_LIST" {
-            // --- NOUVEAU : Récupération des annotations De Novo ---
+            // --- NEW: retrieve the De Novo annotations ---
             let mut used_metadata = false;
             if let Some(val) = spec.metadata.get("PEAKS_LIST") {
                 if !val.trim().is_empty() && val != "NOT FOUND" {
@@ -102,13 +102,13 @@ fn csv_row(spec: &Spectrum, ordered_columns: &[String]) -> Vec<String> {
                     let lines_count = val.split(sep).filter(|s| !s.trim().is_empty()).count();
 
                     if lines_count == spec.peaks.len() && val.chars().any(|c| c.is_ascii_alphabetic()) {
-                        cell_val = val.replace("\n", ";"); // Force le format CSV
+                        cell_val = val.replace("\n", ";"); // Force the CSV format
                         used_metadata = true;
                     }
                 }
             }
 
-            // Fallback rapide
+            // Fast fallback
             if !used_metadata && !spec.peaks.is_empty() {
                 let mut peaks_str = String::with_capacity(spec.peaks.len() * 20);
                 for (i, &(mz, int)) in spec.peaks.iter().enumerate() {
@@ -127,15 +127,15 @@ fn csv_row(spec: &Spectrum, ordered_columns: &[String]) -> Vec<String> {
     row
 }
 
-/// Même réglage du lecteur CSV que l'ancien code (séparateur « ; », guillemets « " »).
+/// Same CSV writer settings as the old code (separator « ; », quotes « " »).
 fn csv_builder() -> WriterBuilder {
     let mut b = WriterBuilder::new();
     b.delimiter(b';').quote(b'"');
     b
 }
 
-/// Écrit un fichier CSV (en-tête sauf en mode ajout, puis une ligne par spectre).
-/// `progress(n, octets)` est appelé après l'écriture de n spectres supplémentaires (et des octets correspondants).
+/// Writes a CSV file (header except in append mode, then one row per spectrum).
+/// `progress(n, bytes)` is called after n more spectra have been written (and the corresponding bytes).
 pub(crate) fn write_csv_file<S: Borrow<Spectrum> + Sync>(
     data_list: &[S],
     ordered_columns: &[String],
@@ -143,9 +143,9 @@ pub(crate) fn write_csv_file<S: Borrow<Spectrum> + Sync>(
     is_append: bool,
     progress: &(dyn Fn(usize, u64) + Sync),
 ) -> Result<(), String> {
-    // Noté avant écriture : remis comme avant si le run s'arrête (output_guard.rs)
+    // Recorded before writing: restored as before if the run stops (output_guard.rs)
     crate::output_guard::prepare(file_path, is_append).map_err(|e| e.to_string())?;
-    let mut pending_bytes = 0u64; // en-tête, compté avec le premier paquet
+    let mut pending_bytes = 0u64; // header, counted with the first batch
     let file = OpenOptions::new().write(true).create(true).append(is_append).truncate(!is_append).open(file_path).map_err(|e| e.to_string())?;
     let mut file = std::io::BufWriter::with_capacity(1 << 20, file);
 
@@ -158,7 +158,7 @@ pub(crate) fn write_csv_file<S: Borrow<Spectrum> + Sync>(
     }
 
     for round in data_list.chunks(WRITE_CHUNK * WRITE_CHUNKS_PER_ROUND) {
-        crate::stop::check_str()?; // arrêt demandé (stop.rs)
+        crate::stop::check_str()?; // stop requested (stop.rs)
         let buffers: Vec<Result<Vec<u8>, String>> = round.par_chunks(WRITE_CHUNK).map(|chunk| {
             let mut w = csv_builder().has_headers(false).from_writer(Vec::new());
             for spec in chunk {
@@ -180,10 +180,10 @@ pub(crate) fn write_csv_file<S: Borrow<Spectrum> + Sync>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use super::super::test_data::{jeu, dossier};
+    use super::super::test_data::{dataset, test_dir};
 
-    // Ancienne écriture CSV (copie du code d'avant, sans les callbacks), pour comparer octet par octet.
-    fn ancien_csv(data_list: &[Spectrum], ordered_columns: &[String], file_path: &Path, is_append: bool) {
+    // Old CSV writing (copy of the former code, without the callbacks), to compare byte by byte.
+    fn old_csv(data_list: &[Spectrum], ordered_columns: &[String], file_path: &Path, is_append: bool) {
         let file = OpenOptions::new().write(true).create(true).append(is_append).truncate(!is_append).open(file_path).unwrap();
         let mut wtr = WriterBuilder::new().delimiter(b';').quote(b'"').has_headers(!is_append).from_writer(file);
         if !is_append { wtr.write_record(ordered_columns).unwrap(); }
@@ -192,32 +192,32 @@ mod tests {
     }
 
     #[test]
-    fn csv_identique_a_l_ancienne_ecriture() {
-        let d = dossier("csv");
-        // Tailles autour des paquets : vide, 1, juste sous / sur une limite de paquet et de tour
+    fn csv_identical_to_old_writing() {
+        let d = test_dir("csv");
+        // Sizes around the batches: empty, 1, just under / over a batch and round limit
         for &n in &[0usize, 1, 1999, 2000, 2001, 2000 * 64 + 3, 300_001] {
-            let (cols, specs) = jeu(n, 42 + n as u64);
+            let (cols, specs) = dataset(n, 42 + n as u64);
             let (a, b) = (d.join(format!("a{n}.csv")), d.join(format!("b{n}.csv")));
-            ancien_csv(&specs, &cols, &a, false);
+            old_csv(&specs, &cols, &a, false);
             write_csv_file(&specs, &cols, &b, false, &|_, _| {}).unwrap();
-            // mode ajout (mise à jour)
-            ancien_csv(&specs[..n / 2], &cols, &a, true);
+            // append mode (update)
+            old_csv(&specs[..n / 2], &cols, &a, true);
             write_csv_file(&specs[..n / 2], &cols, &b, true, &|_, _| {}).unwrap();
-            assert!(fs::read(&a).unwrap() == fs::read(&b).unwrap(), "CSV différent pour n = {n}");
+            assert!(fs::read(&a).unwrap() == fs::read(&b).unwrap(), "CSV differs for n = {n}");
         }
         let _ = fs::remove_dir_all(&d);
     }
 
     #[test]
-    fn progression_compte_tous_les_spectres() {
-        let d = dossier("prog");
-        let (cols, specs) = jeu(130_005, 3);
+    fn progress_counts_all_spectra() {
+        let d = test_dir("prog");
+        let (cols, specs) = dataset(130_005, 3);
         let total = std::sync::atomic::AtomicUsize::new(0);
         let bytes = AtomicU64::new(0);
         let path = d.join("p.csv");
         write_csv_file(&specs, &cols, &path, false, &|n, b| { total.fetch_add(n, Ordering::Relaxed); bytes.fetch_add(b, Ordering::Relaxed); }).unwrap();
         assert_eq!(total.load(Ordering::Relaxed), 130_005);
-        // Octets annoncés = taille du fichier écrit (en-tête compris)
+        // Announced bytes = size of the written file (header included)
         assert_eq!(bytes.load(Ordering::Relaxed), fs::metadata(&path).unwrap().len());
         let _ = fs::remove_dir_all(&d);
     }

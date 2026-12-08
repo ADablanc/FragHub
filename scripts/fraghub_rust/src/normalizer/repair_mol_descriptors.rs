@@ -1,49 +1,49 @@
 // src/normalizer/repair_mol_descriptors.rs
 use std::collections::HashMap;
 
-/// Répare la valeur 'INCHI' en s'assurant qu'elle commence par "InChI=".
+/// Repairs the 'INCHI' value by making sure it starts with "InChI=".
 ///
-/// Pour un développeur Python : Cette fonction remplace un bloc de texte avec une expression régulière.
+/// For a Python developer: This function replaces a block of text with a regular expression.
 ///
 /// # Arguments
-/// * `metadata_dict` (HashMap<String, String>) : Le dictionnaire des métadonnées du spectre.
+/// * `metadata_dict` (HashMap<String, String>): The spectrum metadata dictionary.
 ///
 /// # Returns
-/// * `HashMap<String, String>` : Le dictionnaire avec le champ INCHI réparé.
+/// * `HashMap<String, String>`: The dictionary with the repaired INCHI field.
 pub fn repair_inchi(mut metadata_dict: HashMap<String, String>) -> HashMap<String, String> {
-    // `if let Some(inchi)` gère proprement le cas où la clé "INCHI" n'existerait pas dans le dictionnaire.
-    // `.get()` retourne un `Option<&String>`, on extrait donc une référence vers le texte.
+    // `if let Some(inchi)` cleanly handles the case where the "INCHI" key does not exist in the dictionary.
+    // `.get()` returns an `Option<&String>`, so we extract a reference to the text.
     if let Some(inchi) = metadata_dict.get("INCHI") {
         if !inchi.is_empty() {
-            // Remplacement via regex équivalent au `re.sub` de Python.
-            // `.into_owned()` convertit le type `Cow<str>` (Copy-On-Write) retourné par `replace` 
-            // en une vraie `String` indépendante. C'est très optimisé en Rust.
+            // Regex replacement equivalent to Python's `re.sub`.
+            // `.into_owned()` converts the `Cow<str>` (Copy-On-Write) returned by `replace` 
+            // into a real, independent `String`. This is highly optimized in Rust.
             let repaired = crate::globals_vars::REPAIR_INCHI_PATTERN
                 .replace(inchi, "InChI=")
                 .into_owned();
                 
-            // `.insert()` remplace l'ancienne valeur si la clé existe déjà.
-            // En Rust, "INCHI" est une vue statique (`&str`), on doit appeler `.to_string()` pour l'allouer sur le tas (`String`).
+            // `.insert()` replaces the old value if the key already exists.
+            // In Rust, "INCHI" is a static view (`&str`), `.to_string()` must be called to allocate it on the heap (`String`).
             metadata_dict.insert("INCHI".to_string(), repaired);
         }
     }
     metadata_dict
 }
 
-/// Corrige les erreurs de placement entre SMILES, INCHI et INCHIKEY.
+/// Fixes misplacements between SMILES, INCHI and INCHIKEY.
 /// 
-/// Pour un développeur Python : Remplace les logiques de déplacement de champs. Au lieu de copier 
-/// `dict["A"] = dict["B"]`, on clone (`.clone()`) car Rust interdit à deux variables d'être propriétaires
-/// de la même chaîne de caractères en mémoire.
+/// For a Python developer: Replaces the field-moving logic. Instead of copying 
+/// `dict["A"] = dict["B"]`, we clone (`.clone()`) because Rust forbids two variables from owning
+/// the same string in memory.
 ///
 /// # Arguments
-/// * `metadata_dict` (HashMap<String, String>) : Le dictionnaire des métadonnées du spectre.
+/// * `metadata_dict` (HashMap<String, String>): The spectrum metadata dictionary.
 ///
 /// # Returns
-/// * `HashMap<String, String>` : Le dictionnaire avec les descripteurs moléculaires aux bons endroits.
-/// Retire les espaces et les guillemets qui entourent une valeur ("\"InChI=1S/...\"" -> "InChI=1S/...").
-/// Cas réel (GNPS JSON) : un InChI écrit entre guillemets n'était plus reconnu comme InChI ; pris pour un
-/// SMILES, il remplaçait le vrai SMILES du spectre et l'InChI était vidé.
+/// * `HashMap<String, String>`: The dictionary with the molecular descriptors in the right places.
+/// Removes the spaces and quotes around a value ("\"InChI=1S/...\"" -> "InChI=1S/...").
+/// Real case (GNPS JSON): an InChI written in quotes was no longer recognized as an InChI; taken for a
+/// SMILES, it replaced the real SMILES of the spectrum and the InChI was emptied.
 fn strip_quotes(v: &str) -> &str {
     let mut s = v.trim();
     while s.len() >= 2 && ((s.starts_with('"') && s.ends_with('"')) || (s.starts_with('\'') && s.ends_with('\''))) {
@@ -52,10 +52,10 @@ fn strip_quotes(v: &str) -> &str {
     s
 }
 
-/// Le texte a-t-il vraiment la forme d'un SMILES ? Hors crochets, seules les lettres des atomes du
-/// sous-ensemble organique sont permises (B, C, N, O, P, S, F, Cl, Br, I et b, c, n, o, p, s) ; entre
-/// crochets, tout atome ([Na+], [C@@H], [nH]...). Chiffres et symboles de liaison, cycles, charges et
-/// stéréo permis ; pas d'espace. "ZZORFUFYDOWNEF-UHFFFAOYAR" (Z, R, U, Y...) ou un nom ne passent pas.
+/// Does the text really look like a SMILES? Outside brackets, only the atom letters of the
+/// organic subset are allowed (B, C, N, O, P, S, F, Cl, Br, I and b, c, n, o, p, s); inside
+/// brackets, any atom ([Na+], [C@@H], [nH]...). Digits and bond, ring, charge and
+/// stereo symbols allowed; no space. "ZZORFUFYDOWNEF-UHFFFAOYAR" (Z, R, U, Y...) or a name do not pass.
 fn looks_like_smiles(s: &str) -> bool {
     let s = s.trim();
     if s.is_empty() { return false; }
@@ -93,30 +93,30 @@ pub fn repair_mol_descriptors(mut metadata_dict: HashMap<String, String>) -> Has
             }
         }
     }
-    // `.cloned()` crée une vraie copie de la String pour nous permettre de la manipuler.
-    // `.unwrap_or_default()` renvoie une chaîne vide `""` si la clé n'existait pas (au lieu de crasher).
+    // `.cloned()` creates a real copy of the String so we can manipulate it.
+    // `.unwrap_or_default()` returns an empty string `""` if the key did not exist (instead of crashing).
     let smiles = metadata_dict.get("SMILES").cloned().unwrap_or_default();
     let inchi = metadata_dict.get("INCHI").cloned().unwrap_or_default();
     let inchikey = metadata_dict.get("INCHIKEY").cloned().unwrap_or_default();
 
-    // --- Vérification initiale ---
+    // --- Initial check ---
     if crate::globals_vars::SMILES_PATTERN.is_match(&smiles) &&
         crate::globals_vars::INCHI_PATTERN.is_match(&inchi) &&
         crate::globals_vars::INCHIKEY_PATTERN.is_match(&inchikey)
     {
-        return repair_inchi(metadata_dict); // Sortie prématurée si tout est bon.
+        return repair_inchi(metadata_dict); // Early return if everything is fine.
     }
 
-    // --- Logique de réparation croisée (Cross-Field Repair) ---
-    // Une valeur rangée dans le mauvais champ n'est déplacée que si elle a vraiment la forme attendue
-    // (looks_like_smiles, INCHI_STRICT_PATTERN, INCHIKEY_FULL_PATTERN) ET si le bon champ est vide (ou, pour
-    // l'InChIKey, ne contient pas d'InChIKey valide) : elle n'écrase jamais une valeur du fichier. Elle est
-    // toujours retirée du mauvais champ ; RDKit recalcule ensuite ce qui manque à partir de la structure.
-    // Cas réels : MoNA EMBL-MCF "inchikey = ZZORFUFYDOWNEF-UHFFFAOYAR" (InChIKey abîmée) prise pour un SMILES
-    // et écrasant le bon SMILES ; GNPS JSON INCHI_AUX = "InChI=... [M-H]-" écrasant le bon InChI.
+    // --- Cross-Field Repair logic ---
+    // A value stored in the wrong field is moved only if it really has the expected form
+    // (looks_like_smiles, INCHI_STRICT_PATTERN, INCHIKEY_FULL_PATTERN) AND the right field is empty (or, for
+    // the InChIKey, does not contain a valid InChIKey): it never overwrites a file value. It is
+    // always removed from the wrong field; RDKit then recomputes what is missing from the structure.
+    // Real cases: MoNA EMBL-MCF "inchikey = ZZORFUFYDOWNEF-UHFFFAOYAR" (damaged InChIKey) taken for a SMILES
+    // and overwriting the right SMILES; GNPS JSON INCHI_AUX = "InChI=... [M-H]-" overwriting the right InChI.
     let empty = |d: &HashMap<String, String>, k: &str| d.get(k).map_or(true, |v| v.trim().is_empty());
 
-    // 1. SMILES trouvé dans le champ INCHI
+    // 1. SMILES found in the INCHI field
     if looks_like_smiles(&inchi) && !crate::globals_vars::INCHI_PATTERN.is_match(&inchi)
         && !crate::globals_vars::INCHIKEY_FULL_PATTERN.is_match(&inchi)
     {
@@ -126,7 +126,7 @@ pub fn repair_mol_descriptors(mut metadata_dict: HashMap<String, String>) -> Has
         metadata_dict.insert("INCHI".to_string(), String::new());
     }
 
-    // 2. SMILES trouvé dans le champ INCHIKEY
+    // 2. SMILES found in the INCHIKEY field
     if looks_like_smiles(&inchikey) && !crate::globals_vars::INCHI_PATTERN.is_match(&inchikey)
         && !crate::globals_vars::INCHIKEY_PATTERN.is_match(&inchikey)
     {
@@ -136,7 +136,7 @@ pub fn repair_mol_descriptors(mut metadata_dict: HashMap<String, String>) -> Has
         metadata_dict.insert("INCHIKEY".to_string(), String::new());
     }
 
-    // 3. INCHI trouvé dans le champ SMILES
+    // 3. INCHI found in the SMILES field
     if crate::globals_vars::INCHI_PATTERN.is_match(&smiles) {
         if crate::globals_vars::INCHI_STRICT_PATTERN.is_match(&smiles) && empty(&metadata_dict, "INCHI") {
             metadata_dict.insert("INCHI".to_string(), smiles.clone());
@@ -144,8 +144,8 @@ pub fn repair_mol_descriptors(mut metadata_dict: HashMap<String, String>) -> Has
         metadata_dict.insert("SMILES".to_string(), String::new());
     }
 
-    // 4. INCHI trouvé dans le champ INCHIKEY (GNPS JSON : INCHI_AUX = "InChI=... [M-H]-", parfois d'une autre
-    //    molécule : pas un InChI valide à cause de l'adduit, il est seulement retiré)
+    // 4. INCHI found in the INCHIKEY field (GNPS JSON: INCHI_AUX = "InChI=... [M-H]-", sometimes of another
+    //    molecule: not a valid InChI because of the adduct, it is only removed)
     if crate::globals_vars::INCHI_PATTERN.is_match(&inchikey) {
         if crate::globals_vars::INCHI_STRICT_PATTERN.is_match(&inchikey) && empty(&metadata_dict, "INCHI") {
             metadata_dict.insert("INCHI".to_string(), inchikey.clone());
@@ -156,7 +156,7 @@ pub fn repair_mol_descriptors(mut metadata_dict: HashMap<String, String>) -> Has
     let has_key = |d: &HashMap<String, String>| d.get("INCHIKEY")
         .map_or(false, |v| crate::globals_vars::INCHIKEY_FULL_PATTERN.is_match(v));
 
-    // 5. INCHIKEY trouvé dans le champ INCHI
+    // 5. INCHIKEY found in the INCHI field
     if crate::globals_vars::INCHIKEY_FULL_PATTERN.is_match(&inchi) {
         if !has_key(&metadata_dict) {
             metadata_dict.insert("INCHIKEY".to_string(), inchi.trim().to_string());
@@ -164,7 +164,7 @@ pub fn repair_mol_descriptors(mut metadata_dict: HashMap<String, String>) -> Has
         metadata_dict.insert("INCHI".to_string(), String::new());
     }
 
-    // 6. INCHIKEY trouvé dans le champ SMILES
+    // 6. INCHIKEY found in the SMILES field
     if crate::globals_vars::INCHIKEY_FULL_PATTERN.is_match(&smiles) {
         if !has_key(&metadata_dict) {
             metadata_dict.insert("INCHIKEY".to_string(), smiles.trim().to_string());
@@ -172,7 +172,7 @@ pub fn repair_mol_descriptors(mut metadata_dict: HashMap<String, String>) -> Has
         metadata_dict.insert("SMILES".to_string(), String::new());
     }
 
-    // Étape finale : on sécurise le préfixe de l'InChI
+    // Final step: secure the InChI prefix
     repair_inchi(metadata_dict)
 }
 
@@ -189,21 +189,21 @@ mod tests {
     }
 
     #[test]
-    fn inchi_entre_guillemets_reconnu() {
-        // GNPS JSON (CCMSLIB00010152168) : INCHI écrit entre guillemets
+    fn quoted_inchi_recognized() {
+        // GNPS JSON (CCMSLIB00010152168): INCHI written in quotes
         let smiles = "C[C@H]1CN(Cc2ccc(CC(=O)N3CCC(Nc4cc(F)ccc4)CC3)cc2)CCN1";
         let out = repair_mol_descriptors(meta(smiles, "\"InChI=1S/C25H33FN4O/c1-19-17-29\"", "RZKDEGZIFSJVNA-IBGZPJMESA-N"));
         assert_eq!(out["SMILES"], smiles);
         assert_eq!(out["INCHI"], "InChI=1S/C25H33FN4O/c1-19-17-29");
         assert_eq!(out["INCHIKEY"], "RZKDEGZIFSJVNA-IBGZPJMESA-N");
-        // Valeur sans guillemets : inchangée
+        // Value without quotes: unchanged
         let out = repair_mol_descriptors(meta(smiles, "InChI=1S/C25H33FN4O/c1", ""));
         assert_eq!(out["INCHI"], "InChI=1S/C25H33FN4O/c1");
     }
 
     #[test]
     fn lipid_smiles_is_not_taken_for_an_inchikey() {
-        // Acide palmitique : 16 lettres consécutives, InChIKey absent.
+        // Palmitic acid: 16 consecutive letters, no InChIKey.
         let out = repair_mol_descriptors(meta("CCCCCCCCCCCCCCCC(=O)O", "", ""));
         assert_eq!(out["SMILES"], "CCCCCCCCCCCCCCCC(=O)O");
         assert_eq!(out["INCHIKEY"], "");
@@ -211,7 +211,7 @@ mod tests {
 
     #[test]
     fn pure_carbon_chain_smiles_is_kept() {
-        // Tétradécane : exactement 14 "C", forme d'un InChIKey court.
+        // Tetradecane: exactly 14 "C", shape of a short InChIKey.
         let out = repair_mol_descriptors(meta("CCCCCCCCCCCCCC", "", ""));
         assert_eq!(out["SMILES"], "CCCCCCCCCCCCCC");
         assert_eq!(out["INCHIKEY"], "");
@@ -219,12 +219,12 @@ mod tests {
 
     #[test]
     fn stereo_smiles_is_not_taken_for_an_inchi() {
-        // Acide oléique (double liaison cis notée avec "/C=C\\").
+        // Oleic acid (cis double bond written with "/C=C\\").
         let smiles = "CCCCCCCC/C=C\\CCCCCCCC(=O)O";
         let out = repair_mol_descriptors(meta(smiles, "", ""));
         assert_eq!(out["SMILES"], smiles);
         assert_eq!(out["INCHI"], "");
-        // Autre forme stéréo avec "/C/".
+        // Other stereo form with "/C/".
         let smiles2 = "C/C=C/C(=O)O";
         let out2 = repair_mol_descriptors(meta(smiles2, "", ""));
         assert_eq!(out2["SMILES"], smiles2);
@@ -232,40 +232,40 @@ mod tests {
     }
 
     #[test]
-    fn inchi_du_champ_inchikey_n_ecrase_pas_le_bon_inchi() {
-        // Cas réel GNPS JSON (CCMSLIB00016154064) : INCHI_AUX, rangé dans INCHIKEY, est l'InChI d'une autre molécule
+    fn inchi_from_inchikey_field_does_not_overwrite_right_inchi() {
+        // Real GNPS JSON case (CCMSLIB00016154064): INCHI_AUX, stored in INCHIKEY, is the InChI of another molecule
         let good = "InChI=1S/C11H14N2O7/c1-5(14)19-4-6-8(16)9(17)10(20-6)13-3-2-7(15)12-11(13)18/h2-3,6,8-10,16-17H,4H2,1H3,(H,12,15,18)";
         let aux = "InChI=1S/C9H11FN6O4/c10-5-6(18)9(3-17,14-15-12)20-7(5)16-2-1-4(11)13-8(16)19/h1-2,5-7,17-18H,3H2,(H2,11,13,19) [M-H]-";
         let out = repair_mol_descriptors(meta("CC(=O)OCC1OC(n2ccc(=O)[nH]c2=O)C(O)C1O", good, aux));
         assert_eq!(out["INCHI"], good);
         assert_eq!(out["INCHIKEY"], "");
-        // INCHI vide : l'InChI du champ INCHIKEY est toujours récupéré
+        // Empty INCHI: the InChI from the INCHIKEY field is still recovered
         let out = repair_mol_descriptors(meta("", "", good));
         assert_eq!(out["INCHI"], good);
         assert_eq!(out["INCHIKEY"], "");
     }
 
     #[test]
-    fn inchikey_abimee_pas_prise_pour_un_smiles() {
-        // Cas réel MoNA JSON (EMBL_MCF_2_0_HRMS_Library000498) : InChIKey abîmée du déposant
+    fn damaged_inchikey_not_taken_for_a_smiles() {
+        // Real MoNA JSON case (EMBL_MCF_2_0_HRMS_Library000498): damaged InChIKey from the submitter
         let smiles = "COc1cc(nc(n1)OC)NS(=O)(=O)c2ccc(cc2)N";
         let out = repair_mol_descriptors(meta(smiles, "", "ZZORFUFYDOWNEF-UHFFFAOYAR"));
         assert_eq!(out["SMILES"], smiles);
-        // Une vraie valeur mal rangée est déplacée seulement si le bon champ est vide
+        // A real misplaced value is moved only if the right field is empty
         let out = repair_mol_descriptors(meta("", "", smiles));
         assert_eq!(out["SMILES"], smiles);
         assert_eq!(out["INCHIKEY"], "");
         let out = repair_mol_descriptors(meta("CCO", "", "OCC"));
         assert_eq!(out["SMILES"], "CCO");
         assert_eq!(out["INCHIKEY"], "");
-        // InChIKey dans INCHI : ne remplace pas une InChIKey valide
+        // InChIKey in INCHI: does not replace a valid InChIKey
         let out = repair_mol_descriptors(meta("CCO", "AAAAAAAAAAAAAA-BBBBBBBBBB-N", "LFQSCWFLJHTTHZ-UHFFFAOYSA-N"));
         assert_eq!(out["INCHIKEY"], "LFQSCWFLJHTTHZ-UHFFFAOYSA-N");
         assert_eq!(out["INCHI"], "");
     }
 
     #[test]
-    fn forme_d_un_smiles() {
+    fn smiles_shape() {
         for ok in ["CCO", "c1ccccc1", "C[C@@H](N)C(=O)O", "[Na+].[Cl-]", "OC(=O)C(Cl)Br", "C/C=C\\C", "[nH]1cccc1", "CN1C=NC2=C1C(=O)N(C(=O)N2C)C"] {
             assert!(looks_like_smiles(ok), "{ok}");
         }
@@ -280,15 +280,15 @@ mod tests {
     fn real_misplacements_are_still_repaired() {
         let inchi = "InChI=1S/C2H6O/c1-2-3/h3H,2H2,1H3";
         let key = "LFQSCWFLJHTTHZ-UHFFFAOYSA-N";
-        // InChI rangé dans SMILES
+        // InChI stored in SMILES
         let out = repair_mol_descriptors(meta(inchi, "", key));
         assert_eq!(out["INCHI"], inchi);
         assert_eq!(out["SMILES"], "");
-        // InChIKey rangé dans SMILES
+        // InChIKey stored in SMILES
         let out = repair_mol_descriptors(meta(key, inchi, ""));
         assert_eq!(out["INCHIKEY"], key);
         assert_eq!(out["SMILES"], "");
-        // SMILES rangé dans INCHI
+        // SMILES stored in INCHI
         let out = repair_mol_descriptors(meta("", "CCO(C)CCN", key));
         assert_eq!(out["SMILES"], "CCO(C)CCN");
         assert_eq!(out["INCHI"], "");

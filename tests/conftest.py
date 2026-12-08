@@ -1,15 +1,15 @@
 # -*- coding: utf-8 -*-
-"""Réglages communs à tous les tests Python (pytest lit ce fichier en premier).
+"""Settings shared by all Python tests (pytest reads this file first).
 
-- Les modules de scripts/ et de scripts/build_dataset/ s'importent directement (`import internal_database`),
-  comme quand FragHub les lance (réglé dans pyproject.toml, [tool.pytest.ini_options] pythonpath).
-- `tmp_path` (fourni par pytest) donne à chaque test un dossier temporaire neuf, effacé ensuite : un test ne touche
-  jamais au dépôt ni aux données réelles.
-- Windows : le moteur Rust (fraghub_rust) a besoin des DLL de RDKit C++. Depuis Python 3.8, le PATH ne sert plus à
-  trouver les DLL d'un module compilé : le dossier est ajouté explicitement, comme le fait FragHub.py.
-- Les tests qui lancent le moteur (test_pipeline.py, test_bout_en_bout.py) utilisent le moteur COMPILÉ installé
-  dans .venv, pas les sources Rust. Si une source Rust est plus récente que ce moteur, ces tests s'arrêtent en le
-  disant (fixture `moteur_a_jour`) : sinon ils testeraient l'ancien code et diraient que tout va bien.
+- Modules of scripts/ and scripts/build_dataset/ are imported directly (`import internal_database`),
+  as when FragHub runs them (set in pyproject.toml, [tool.pytest.ini_options] pythonpath).
+- `tmp_path` (provided by pytest) gives each test a fresh temporary folder, deleted afterwards: a test never touches
+  the repository or the real data.
+- Windows: the Rust engine (fraghub_rust) needs the RDKit C++ DLLs. Since Python 3.8, PATH is no longer used to
+  find the DLLs of a compiled module: the folder is added explicitly, as FragHub.py does.
+- Tests that run the engine (test_pipeline.py, test_end_to_end.py) use the COMPILED engine installed
+  in .venv, not the Rust sources. If a Rust source is newer than that engine, these tests stop and
+  say so (fixture `engine_up_to_date`): otherwise they would test the old code and report that all is well.
 """
 import datetime
 import glob
@@ -33,13 +33,13 @@ RUST_DIR = os.path.join(ROOT, "scripts", "fraghub_rust")
 
 def pytest_addoption(parser):
     parser.addoption("--update-reference", action="store_true", default=False,
-                     help="test de bout en bout : remplace la sortie de référence par celle du run (changement voulu)")
+                     help="end-to-end test: replace the reference output with the output of this run (intended change)")
     parser.addoption("--allow-stale-engine", action="store_true", default=False,
-                     help="lance les tests du moteur même si une source Rust est plus récente que le moteur compilé")
+                     help="run the engine tests even if a Rust source is newer than the compiled engine")
 
 
 def engine_file():
-    """Fichier compilé du moteur Rust installé (fraghub_rust*.pyd sous Windows, .so ailleurs), ou None."""
+    """Compiled file of the installed Rust engine (fraghub_rust*.pyd on Windows, .so elsewhere), or None."""
     try:
         spec = importlib.util.find_spec("fraghub_rust")
     except (ImportError, ValueError):
@@ -48,13 +48,13 @@ def engine_file():
         return None
     if spec.origin.endswith((".pyd", ".so", ".dylib")):
         return spec.origin
-    # Module installé sous forme de dossier (maturin develop) : le fichier compilé est à côté de __init__.py
+    # Module installed as a folder (maturin develop): the compiled file is next to __init__.py
     found = [f for ext in ("pyd", "so") for f in glob.glob(os.path.join(os.path.dirname(spec.origin), "fraghub_rust*." + ext))]
     return found[0] if found else None
 
 
 def newest_rust_source():
-    """(date de modification, chemin) de la source la plus récente du moteur : src/ (Rust et C++), build.rs, Cargo.toml."""
+    """(modification time, path) of the newest engine source: src/ (Rust and C++), build.rs, Cargo.toml."""
     files = [os.path.join(RUST_DIR, n) for n in ("build.rs", "Cargo.toml")]
     for root, _, names in os.walk(os.path.join(RUST_DIR, "src")):
         files += [os.path.join(root, n) for n in names]
@@ -63,7 +63,7 @@ def newest_rust_source():
 
 
 def engine_state():
-    """(fichier du moteur, date de compilation, source plus récente ou None). (None, None, None) sans moteur."""
+    """(engine file, build time, newer source or None). (None, None, None) without an engine."""
     engine = engine_file()
     if engine is None:
         return None, None, None
@@ -76,28 +76,28 @@ def engine_state():
 def pytest_report_header(config):
     engine, built, stale = engine_state()
     if engine is None:
-        return "moteur Rust : non installé (les tests qui le lancent sont sautés)"
-    line = "moteur Rust : compilé le %s" % datetime.datetime.fromtimestamp(built).strftime("%d/%m/%Y à %H:%M")
+        return "Rust engine: not installed (tests that run it are skipped)"
+    line = "Rust engine: compiled on %s" % datetime.datetime.fromtimestamp(built).strftime("%d/%m/%Y at %H:%M")
     if stale:
-        line += " — PLUS ANCIEN que %s : recompiler (python build_backend.py --rust-only)" % os.path.relpath(stale, ROOT)
+        line += " — OLDER than %s: recompile (python build_backend.py --rust-only)" % os.path.relpath(stale, ROOT)
     return line
 
 
 @pytest.fixture(scope="session")
-def moteur_a_jour(request):
-    """À demander par tout test qui lance le moteur compilé : échoue si une source Rust a été modifiée depuis la
-    compilation. `--allow-stale-engine` passe outre (modification qui ne touche que des tests Rust, par exemple)."""
+def engine_up_to_date(request):
+    """To be requested by every test that runs the compiled engine: fails if a Rust source was modified since the
+    build. `--allow-stale-engine` overrides it (a change that only touches Rust tests, for example)."""
     engine, built, stale = engine_state()
     if stale and not request.config.getoption("--allow-stale-engine"):
-        pytest.fail("Le moteur Rust installé (%s) est plus ancien que %s : ce test vérifierait l'ancien code.\n"
-                    "Recompiler : python build_backend.py --rust-only\n"
-                    "Ou, si seuls des tests Rust ont changé : ajouter --allow-stale-engine"
+        pytest.fail("The installed Rust engine (%s) is older than %s: this test would check the old code.\n"
+                    "Recompile: python build_backend.py --rust-only\n"
+                    "Or, if only Rust tests changed: add --allow-stale-engine"
                     % (datetime.datetime.fromtimestamp(built).strftime("%d/%m/%Y %H:%M"), os.path.relpath(stale, ROOT)),
                     pytrace=False)
 
 
 class _FileHandler(http.server.BaseHTTPRequestHandler):
-    """Petit serveur HTTP local : sert un fichier, avec ou sans reprise (en-tête Range), comme Zenodo."""
+    """Small local HTTP server: serves one file, with or without resume (Range header), like Zenodo."""
     content = b""
     accept_range = True
     requests = []
@@ -114,13 +114,13 @@ class _FileHandler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    def log_message(self, *args):   # pas de journal du serveur dans la sortie des tests
+    def log_message(self, *args):   # no server log in the test output
         pass
 
 
 @pytest.fixture
 def file_server():
-    """Serveur HTTP local qui sert `serve(contenu)` ; renvoie (serve, adresse, classe du gestionnaire)."""
+    """Local HTTP server that serves `serve(content)`; returns (serve, address, handler class)."""
     handler = type("Handler", (_FileHandler,), {"requests": []})
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)

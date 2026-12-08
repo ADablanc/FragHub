@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>FragHub processing report</title>
 <!--
-  Rapport de fin de run de FragHub. Les données sont dans l'objet REPORT (écrit par src/report.rs) ; les tableaux et
-  le schéma des bibliothèques sont faits ici sans bibliothèque (lisibles hors ligne), les graphiques avec Plotly
-  (chargé depuis Internet).
+  FragHub end-of-run report. The data is in the REPORT object (written by src/report.rs); the tables and
+  the library diagram are built here without any library (readable offline), the charts with Plotly
+  (loaded from the Internet).
 -->
 <style>
   :root {
@@ -161,7 +161,7 @@
 <footer id="footer"></footer>
 </div>
 
-<!-- Plotly avant le script du rapport : sans Internet, il manque et seuls les graphiques sont absents -->
+<!-- Plotly before the report script: without Internet it is missing and only the charts are absent -->
 <script src="https://cdn.plot.ly/plotly-2.27.0.min.js"></script>
 <script>
 var REPORT = {REPORT_DATA};
@@ -170,7 +170,7 @@ var REPORT = {REPORT_DATA};
 (function () {
   'use strict';
   var R = REPORT;
-  // Palette qualitative (Tableau 10), la même que les sunbursts du README de FragHub ; inconnu en gris clair
+  // Qualitative palette (Tableau 10), the same as the sunbursts of the FragHub README; unknown in light grey
   var PALETTE = ['#4e79a7', '#f28e2b', '#e15759', '#76b7b2', '#59a14f', '#edc948', '#b07aa1', '#ff9da7', '#9c755f', '#bab0ac'];
   var UNKNOWN = '#d9d9d9';
   var FONT = { family: '"Segoe UI", system-ui, -apple-system, Roboto, Arial, sans-serif', size: 12, color: '#1d232a' };
@@ -196,7 +196,7 @@ var REPORT = {REPORT_DATA};
     rows.forEach(function (r) { t.appendChild(r); });
   }
 
-  // --- En-tête et chiffres clés ---
+  // --- Header and key figures ---
   var m = R.meta, meta = document.getElementById('meta');
   var dbText = m.database_version ? m.database_version : 'local (no reference)';
   [['Date', m.date], ['Processing time', m.duration], ['FragHub', m.fraghub_version], ['RDKit', m.rdkit_version],
@@ -215,7 +215,7 @@ var REPORT = {REPORT_DATA};
       el('div', { 'class': 'value', text: fmt(f[1]) }), el('div', { 'class': 'share', text: f[2] })]));
   });
 
-  // --- 1. Fichiers d'entrée ---
+  // --- 1. Input files ---
   var inputs = R.inputs.slice().sort(function (a, b) { return a.database.localeCompare(b.database) || a.name.localeCompare(b.name); });
   var folders = {}; inputs.forEach(function (f) { folders[f.folder] = 1; });
   var oneFolder = Object.keys(folders).length === 1;
@@ -230,20 +230,20 @@ var REPORT = {REPORT_DATA};
     document.getElementById('inputs-table').after(cap);
   }
 
-  // --- 2. Paramètres ---
+  // --- 2. Parameters ---
   fillTable('parameters-table', [{ t: 'Filter' }, { t: 'Applied' }, { t: 'Setting' }], R.parameters.map(function (p) {
     return row([{ t: p.name }, { h: '<span class="state-' + p.state + '">' + (p.state === 'on' ? 'yes' : 'no') + '</span>' },
       { t: p.state === 'on' ? p.value : '' }], p.state === 'on' ? '' : 'zero');
   }).concat([row([{ t: 'Output formats' }, { t: '' }, { t: R.formats.length ? R.formats.join(', ') : 'none' }])]));
 
-  // --- 3. Suppressions (tableau) ---
+  // --- 3. Deletions (table) ---
   var dels = R.deletions.slice().sort(function (a, b) { return b.count - a.count; });
   fillTable('deletion-table', [{ t: 'Reason' }, { t: 'Spectra', n: 1 }, { t: 'Share of input', n: 1 }],
     dels.map(function (d) { return row([{ t: d.reason }, { t: fmt(d.count), n: 1 }, { t: pct(d.count, T.input), n: 1 }], d.count ? '' : 'zero'); })
       .concat([row([{ t: 'Total removed' }, { t: fmt(T.deleted), n: 1 }, { t: pct(T.deleted, T.input), n: 1 }], 'total'),
                row([{ t: 'Kept' }, { t: fmt(T.kept), n: 1 }, { t: pct(T.kept, T.input), n: 1 }], 'total')]));
 
-  // --- 4. Bibliothèques : tableau ---
+  // --- 4. Libraries: table ---
   var L = R.libraries;
   function lib(sep, mode, type) { return L.filter(function (x) { return x.separation === sep && x.ionmode === mode && x.type === type; })[0]; }
   function cell(x) { return { h: fmt(x.spectra) + '<br><span class="sub">' + fmt(x.inchikeys) + '</span>', n: 1 }; }
@@ -265,7 +265,7 @@ var REPORT = {REPORT_DATA};
       tr.lastChild.className = 'n'; return tr;
     })()]));
 
-  // --- 4. Bibliothèques : schéma en arbre (SVG, traits à angle droit) ---
+  // --- 4. Libraries: tree diagram (SVG, right-angle lines) ---
   (function () {
     var root = { label: 'All kept spectra', spectra: T.kept, keys: T.inchikeys, children: [] };
     ['LC', 'GC', 'DI'].forEach(function (sep) {
@@ -314,7 +314,7 @@ var REPORT = {REPORT_DATA};
     draw(root);
   })();
 
-  // --- Graphiques (Plotly) ---
+  // --- Charts (Plotly) ---
   var CONFIG = { displayModeBar: false, responsive: true };
   function hbar(id, labels, values, colors, opts) {
     opts = opts || {};
@@ -328,13 +328,13 @@ var REPORT = {REPORT_DATA};
   }
 
   function charts() {
-    // Figure 1 : motifs de suppression
+    // Figure 1: deletion reasons
     var nz = dels.filter(function (d) { return d.count > 0; });
     if (nz.length) hbar('deletion-chart', nz.map(function (d) { return d.reason; }), nz.map(function (d) { return d.count; }),
                         '#e15759', { total: T.input });
     else document.getElementById('deletion-chart').textContent = 'No spectrum removed.';
 
-    // Figure 3 et 4 : bases d'origine
+    // Figures 3 and 4: source databases
     var dbs = Object.keys(R.databases).sort(function (a, b) { return R.databases[b] - R.databases[a]; });
     var dbColor = {}; dbs.forEach(function (d, i) { dbColor[d] = isUnknown(d) ? UNKNOWN : PALETTE[i % PALETTE.length]; });
     if (dbs.length) hbar('database-chart', dbs, dbs.map(function (d) { return R.databases[d]; }), dbs.map(function (d) { return dbColor[d]; }), { total: T.kept, left: 140 });
@@ -364,7 +364,7 @@ var REPORT = {REPORT_DATA};
            paper_bgcolor: '#ffffff', plot_bgcolor: '#ffffff' }, CONFIG);
     } else document.getElementById('upset-figure').style.display = 'none';
 
-    // Figures 5 et 6 : ontologies, couleur du premier niveau éclaircie aux niveaux suivants
+    // Figures 5 and 6: ontologies, first-level colour lightened at the next levels
     function tint(hex, f) {
       var c = parseInt(hex.slice(1), 16), r = c >> 16, g = (c >> 8) & 255, b = c & 255;
       return 'rgb(' + Math.round(r + (255 - r) * f) + ',' + Math.round(g + (255 - g) * f) + ',' + Math.round(b + (255 - b) * f) + ')';
@@ -390,7 +390,7 @@ var REPORT = {REPORT_DATA};
     sunburst('classyfire-chart', R.classyfire);
     sunburst('npclassifier-chart', R.npclassifier);
 
-    // Figures 7 et 8 : instruments
+    // Figures 7 and 8: instruments
     var I = R.instruments, byBrand = {}, byModel = {};
     I.ids.forEach(function (id, i) {
       var p = id.split('|');
@@ -403,7 +403,7 @@ var REPORT = {REPORT_DATA};
     var models = Object.keys(byModel).sort(function (a, b) { return byModel[b] - byModel[a]; }).slice(0, 20);
     if (models.length) hbar('model-chart', models, models.map(function (x) { return byModel[x]; }), '#76b7b2', { total: T.kept, left: 200 });
 
-    // Figure 9 : remplissage des colonnes
+    // Figure 9: column filling
     var C = R.columns.slice().sort(function (a, b) { return b.count - a.count; });
     if (T.kept) hbar('columns-chart', C.map(function (c) { return c.column; }), C.map(function (c) { return 100 * c.count / T.kept; }),
       C.map(function (c) { return c.count / T.kept >= 0.95 ? '#4e79a7' : (c.count / T.kept >= 0.5 ? '#76b7b2' : '#e3a75a'); }),
@@ -412,7 +412,7 @@ var REPORT = {REPORT_DATA};
                                                    hovertemplate: '%{y}: %{x:.1f} %<extra></extra>' });
   }
 
-  // Tableau 3 : spectres classés par niveau (hors « Unknown »)
+  // Table 3: classified spectra per level (excluding "Unknown")
   (function () {
     function classified(h, level) {
       var n = 0;

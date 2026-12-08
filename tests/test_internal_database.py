@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""Tests de scripts/internal_database.py : état de la base sur le disque et téléchargement depuis Zenodo.
+"""Tests of scripts/internal_database.py: state of the database on disk and download from Zenodo.
 
-Le téléchargement est testé avec un petit serveur HTTP local (voir conftest.py) et une fausse base de trois
-fichiers : rien ne passe par Internet, rien n'est écrit ailleurs que dans le dossier temporaire du test.
+The download is tested with a small local HTTP server (see conftest.py) and a fake database of three
+files: nothing goes through the Internet, nothing is written anywhere but in the test's temporary folder.
 """
 import hashlib
 import io
@@ -26,7 +26,7 @@ def make_archive(files=FILES):
 
 
 def write_reference(root, archive, url, files=FILES, **changes):
-    """Écrit datas/internal_database.json dans un faux dépôt `root`, comme make_archive.py."""
+    """Writes datas/internal_database.json in a fake repository `root`, like make_archive.py."""
     ref = {"version": "2099-01-01", "doi": "10.5281/zenodo.1", "url": url, "size": len(archive),
            "sha256": hashlib.sha256(archive).hexdigest(),
            "files": [{"name": n, "size": len(d), "sha256": hashlib.sha256(d).hexdigest()} for n, d in files.items()]}
@@ -48,18 +48,18 @@ def install(root, files=FILES):
 
 @pytest.fixture(autouse=True)
 def no_wait(monkeypatch):
-    # Entre deux essais de téléchargement, le module attend quelques secondes : inutile ici
+    # Between two download attempts, the module waits a few seconds: useless here
     monkeypatch.setattr(idb.time, "sleep", lambda s: None)
 
 
-# --- Fichier de référence ---
+# --- Reference file ---
 
-def test_reference_lue(tmp_path):
+def test_reference_read(tmp_path):
     ref = write_reference(tmp_path, b"zip", "http://x/a.zip")
     assert idb.read_reference(str(tmp_path)) == ref
 
 
-def test_reference_sans_champ_obligatoire(tmp_path):
+def test_reference_without_required_field(tmp_path):
     ref = write_reference(tmp_path, b"zip", "http://x/a.zip")
     del ref["sha256"]
     (tmp_path / "datas" / "internal_database.json").write_text(json.dumps(ref), encoding="utf-8")
@@ -67,41 +67,41 @@ def test_reference_sans_champ_obligatoire(tmp_path):
         idb.read_reference(str(tmp_path))
 
 
-def test_reference_illisible(tmp_path):
+def test_reference_unreadable(tmp_path):
     os.makedirs(tmp_path / "datas")
     (tmp_path / "datas" / "internal_database.json").write_text("{pas du json", encoding="utf-8")
-    with pytest.raises(idb.InternalDatabaseError, match="illisible"):
+    with pytest.raises(idb.InternalDatabaseError, match="unreadable"):
         idb.read_reference(str(tmp_path))
 
 
-# --- État de la base sur le disque ---
+# --- State of the database on disk ---
 
-def test_etat_absente_reference_differente(tmp_path):
+def test_state_missing_reference_different(tmp_path):
     ref = write_reference(tmp_path, make_archive(), "http://x/a.zip")
     assert idb.local_state(str(tmp_path), ref) == "absente"
     os.makedirs(db_dir(tmp_path))
-    assert idb.local_state(str(tmp_path), ref) == "absente"          # dossier vide
+    assert idb.local_state(str(tmp_path), ref) == "absente"          # empty folder
     install(tmp_path)
     assert idb.local_state(str(tmp_path), ref) == "reference"
-    (db_dir(tmp_path) / "part_0002.parquet").write_bytes(b"C" * 11)   # une taille différente
+    (db_dir(tmp_path) / "part_0002.parquet").write_bytes(b"C" * 11)   # a different size
     assert idb.local_state(str(tmp_path), ref) == "differente"
 
 
-def test_etat_fichier_en_trop(tmp_path):
+def test_state_extra_file(tmp_path):
     ref = write_reference(tmp_path, make_archive(), "http://x/a.zip")
     install(tmp_path, {**FILES, "part_0003.parquet": b"D"})
     assert idb.local_state(str(tmp_path), ref) == "differente"
 
 
-def test_etat_un_seul_fichier_parquet(tmp_path):
+def test_state_single_parquet_file(tmp_path):
     ref = write_reference(tmp_path, make_archive(), "http://x/a.zip")
-    db_dir(tmp_path).write_bytes(b"un parquet unique")   # accepté par le moteur à la place du dossier
+    db_dir(tmp_path).write_bytes(b"un parquet unique")   # accepted by the engine instead of the folder
     assert idb.local_state(str(tmp_path), ref) == "differente"
 
 
-# --- Base présente : jamais retéléchargée ni modifiée ---
+# --- Database present: never downloaded again nor modified ---
 
-def test_base_de_reference_rien_a_faire(tmp_path, file_server):
+def test_reference_database_nothing_to_do(tmp_path, file_server):
     serve, url, handler = file_server
     write_reference(tmp_path, make_archive(), url)
     install(tmp_path)
@@ -109,7 +109,7 @@ def test_base_de_reference_rien_a_faire(tmp_path, file_server):
     assert handler.requests == []
 
 
-def test_base_differente_gardee_telle_quelle(tmp_path, file_server):
+def test_different_database_kept_as_is(tmp_path, file_server):
     serve, url, handler = file_server
     write_reference(tmp_path, make_archive(), url)
     install(tmp_path, {"part_0000.parquet": "base recalculée".encode()})
@@ -117,28 +117,28 @@ def test_base_differente_gardee_telle_quelle(tmp_path, file_server):
     assert idb.ensure_internal_database(str(tmp_path), log=messages.append) == "differente"
     assert handler.requests == []
     assert (db_dir(tmp_path) / "part_0000.parquet").read_bytes() == "base recalculée".encode()
-    assert "utilisés tels quels" in messages[0]
+    assert "used as they are" in messages[0]
 
 
-# --- Version précédente publiée : remplacée par celle de la référence ---
+# --- Previously published version: replaced by the reference one ---
 
-OLD = {"part_0000.parquet": b"a" * 900, "part_0001.parquet": b"b" * 1900}   # version précédente (autres tailles)
+OLD = {"part_0000.parquet": b"a" * 900, "part_0001.parquet": b"b" * 1900}   # previous version (other sizes)
 
 
 def previous(files=OLD, version="2098-01-01"):
     return [{"version": version, "doi": "10.5281/zenodo.0", "files": [{"name": n, "size": len(d)} for n, d in files.items()]}]
 
 
-def test_etat_ancienne_version_publiee(tmp_path):
+def test_state_old_published_version(tmp_path):
     ref = write_reference(tmp_path, make_archive(), "http://x/a.zip", previous_versions=previous())
     install(tmp_path, OLD)
     assert idb.local_state(str(tmp_path), ref) == "ancienne"
     assert idb.installed_previous_version(str(tmp_path), ref) == "2098-01-01"
-    (db_dir(tmp_path) / "part_0000.parquet").write_bytes(b"a" * 901)   # retouchée : plus une version publiée
+    (db_dir(tmp_path) / "part_0000.parquet").write_bytes(b"a" * 901)   # modified: no longer a published version
     assert idb.local_state(str(tmp_path), ref) == "differente"
 
 
-def test_ancienne_version_remplacee(tmp_path, file_server):
+def test_old_version_replaced(tmp_path, file_server):
     serve, url, handler = file_server
     archive = make_archive()
     serve(archive)
@@ -146,29 +146,29 @@ def test_ancienne_version_remplacee(tmp_path, file_server):
     install(tmp_path, OLD)
     messages = []
     assert idb.ensure_internal_database(str(tmp_path), log=messages.append) == "mise_a_jour"
-    # Nouvelle base seule (l'ancienne ne laisse aucun fichier), rien d'autre dans datas/
+    # New database only (the old one leaves no file), nothing else in datas/
     assert sorted(os.listdir(db_dir(tmp_path))) == sorted(FILES)
     for name, data in FILES.items():
         assert (db_dir(tmp_path) / name).read_bytes() == data
     assert sorted(os.listdir(tmp_path / "datas")) == ["internal_database.json", "internal_databases.parquet"]
-    assert "2098-01-01" in messages[0] and "remplacée" in messages[0]
-    # Au démarrage suivant : rien à faire
+    assert "2098-01-01" in messages[0] and "replaced" in messages[0]
+    # At the next startup: nothing to do
     assert idb.ensure_internal_database(str(tmp_path), log=lambda m: None) == "reference"
     assert len(handler.requests) == 1
 
 
-def test_mise_a_jour_impossible_ancienne_base_gardee(tmp_path):
+def test_update_impossible_old_database_kept(tmp_path):
     archive = make_archive()
-    write_reference(tmp_path, archive, "http://127.0.0.1:9/archive.zip", previous_versions=previous())   # injoignable
+    write_reference(tmp_path, archive, "http://127.0.0.1:9/archive.zip", previous_versions=previous())   # unreachable
     install(tmp_path, OLD)
     messages = []
     assert idb.ensure_internal_database(str(tmp_path), log=messages.append) == "ancienne"
     for name, data in OLD.items():
         assert (db_dir(tmp_path) / name).read_bytes() == data
-    assert "en attendant" in messages[-1]
+    assert "in the meantime" in messages[-1]
 
 
-def test_base_recalculee_jamais_remplacee_meme_avec_versions_precedentes(tmp_path, file_server):
+def test_recomputed_database_never_replaced_even_with_previous_versions(tmp_path, file_server):
     serve, url, handler = file_server
     write_reference(tmp_path, make_archive(), url, previous_versions=previous())
     install(tmp_path, {"part_0000.parquet": "base recalculée".encode()})
@@ -176,9 +176,9 @@ def test_base_recalculee_jamais_remplacee_meme_avec_versions_precedentes(tmp_pat
     assert handler.requests == []
 
 
-# --- Téléchargement ---
+# --- Download ---
 
-def test_telechargement_complet(tmp_path, file_server):
+def test_full_download(tmp_path, file_server):
     serve, url, handler = file_server
     archive = make_archive()
     serve(archive)
@@ -188,34 +188,34 @@ def test_telechargement_complet(tmp_path, file_server):
     assert state == "telechargee"
     for name, data in FILES.items():
         assert (db_dir(tmp_path) / name).read_bytes() == data
-    # ni archive partielle ni dossier provisoire laissés derrière
+    # neither partial archive nor temporary folder left behind
     assert sorted(os.listdir(tmp_path / "datas")) == ["internal_database.json", "internal_databases.parquet"]
     assert steps[0] == "download" and steps[-2:] == ["verify", "extract"]
 
 
-def test_reprise_apres_coupure(tmp_path, file_server):
+def test_resume_after_interruption(tmp_path, file_server):
     serve, url, handler = file_server
     archive = make_archive()
     serve(archive)
     ref = write_reference(tmp_path, archive, url)
     part = tmp_path / "datas" / ("internal_database_%s.zip.part" % ref["version"])
-    part.write_bytes(archive[:1500])   # téléchargement interrompu
+    part.write_bytes(archive[:1500])   # interrupted download
     assert idb.ensure_internal_database(str(tmp_path), log=lambda m: None) == "telechargee"
     assert handler.requests == ["bytes=1500-"]
     assert (db_dir(tmp_path) / "part_0001.parquet").read_bytes() == FILES["part_0001.parquet"]
 
 
-def test_serveur_sans_reprise_repart_du_debut(tmp_path, file_server):
+def test_server_without_resume_restarts_from_beginning(tmp_path, file_server):
     serve, url, handler = file_server
     archive = make_archive()
-    serve(archive, accept_range=False)   # renvoie tout le fichier (200) malgré la demande de reprise
+    serve(archive, accept_range=False)   # sends the whole file (200) despite the resume request
     ref = write_reference(tmp_path, archive, url)
     (tmp_path / "datas" / ("internal_database_%s.zip.part" % ref["version"])).write_bytes(b"debut abime")
     assert idb.ensure_internal_database(str(tmp_path), log=lambda m: None) == "telechargee"
     assert (db_dir(tmp_path) / "part_0000.parquet").read_bytes() == FILES["part_0000.parquet"]
 
 
-def test_archive_corrompue_refusee_et_supprimee(tmp_path, file_server):
+def test_corrupted_archive_rejected_and_deleted(tmp_path, file_server):
     serve, url, handler = file_server
     archive = make_archive()
     serve(archive)
@@ -226,38 +226,38 @@ def test_archive_corrompue_refusee_et_supprimee(tmp_path, file_server):
     assert not (tmp_path / "datas" / ("internal_database_%s.zip.part" % ref["version"])).exists()
 
 
-def test_archive_avec_d_autres_fichiers_refusee(tmp_path, file_server):
+def test_archive_with_other_files_rejected(tmp_path, file_server):
     serve, url, handler = file_server
     archive = make_archive({"autre.parquet": b"X"})
     serve(archive)
-    write_reference(tmp_path, archive, url)   # la référence annonce part_0000..0002
-    with pytest.raises(idb.InternalDatabaseError, match="fichiers annoncés"):
+    write_reference(tmp_path, archive, url)   # the reference announces part_0000..0002
+    with pytest.raises(idb.InternalDatabaseError, match="files listed"):
         idb.ensure_internal_database(str(tmp_path), log=lambda m: None)
     assert not db_dir(tmp_path).exists()
 
 
-def test_serveur_injoignable_message_avec_lien(tmp_path):
+def test_unreachable_server_message_with_link(tmp_path):
     archive = make_archive()
-    write_reference(tmp_path, archive, "http://127.0.0.1:9/archive.zip")   # port 9 : personne n'écoute
+    write_reference(tmp_path, archive, "http://127.0.0.1:9/archive.zip")   # port 9: nobody listens
     with pytest.raises(idb.InternalDatabaseError) as e:
         idb.ensure_internal_database(str(tmp_path), log=lambda m: None)
     message = str(e.value)
-    assert "https://doi.org/10.5281/zenodo.1" in message and "reprendra" in message
+    assert "https://doi.org/10.5281/zenodo.1" in message and "will resume the download" in message
     assert not db_dir(tmp_path).exists()
 
 
-def test_pas_assez_de_place(tmp_path, monkeypatch):
+def test_not_enough_space(tmp_path, monkeypatch):
     write_reference(tmp_path, make_archive(), "http://x/a.zip", size=10 ** 12)
     monkeypatch.setattr(idb.shutil, "disk_usage", lambda p: type("U", (), {"free": 10 ** 9})())
-    with pytest.raises(idb.InternalDatabaseError, match="pas assez de place"):
+    with pytest.raises(idb.InternalDatabaseError, match="not enough disk space"):
         idb.ensure_internal_database(str(tmp_path), log=lambda m: None)
 
 
-def test_dossier_vide_remplace_par_la_base(tmp_path, file_server):
+def test_empty_folder_replaced_by_database(tmp_path, file_server):
     serve, url, handler = file_server
     archive = make_archive()
     serve(archive)
     write_reference(tmp_path, archive, url)
-    os.makedirs(db_dir(tmp_path))   # dossier présent mais sans .parquet
+    os.makedirs(db_dir(tmp_path))   # folder present but without .parquet
     assert idb.ensure_internal_database(str(tmp_path), log=lambda m: None) == "telechargee"
     assert sorted(os.listdir(db_dir(tmp_path))) == sorted(FILES)

@@ -6,8 +6,8 @@ use crate::deletion_report::DeletionReport;
 use crate::adduct_mass_calculator;
 use crate::spectrum::Spectrum;
 
-/// Motifs de suppression de cette étape. Avant, les spectres supprimés ici n'étaient que comptés dans le
-/// rapport et n'apparaissaient dans aucun fichier de DELETED_SPECTRUMS (~36 500 spectres sur l'échantillon de 20 %).
+/// Deletion reasons of this step. Before, the spectra deleted here were only counted in the
+/// report and appeared in no DELETED_SPECTRUMS file (~36,500 spectra on the 20 % sample).
 pub const MZ_NO_MATCHING_ADDUCT_REASON: &str =
     "spectrum deleted because its precursor m/z matches neither its adduct nor any other adduct of its ionization mode";
 pub const LOW_RESOLUTION_MS2_REASON: &str =
@@ -15,9 +15,9 @@ pub const LOW_RESOLUTION_MS2_REASON: &str =
 pub const MS2_CHEMICAL_CRASH_REASON: &str =
     "spectrum deleted because none of its most intense precise fragments can be explained by the precursor formula (MS2 chemical crash test)";
 
-/// Étape autonome de l'orchestrateur (STEP 6.5) : Mass & Adduct Correction
+/// Standalone orchestrator step (STEP 6.5): Mass & Adduct Correction
 ///
-/// Recalcule la masse exacte et corrige l'adduit si la masse expérimentale dévie trop.
+/// Recomputes the exact mass and corrects the adduct if the experimental mass deviates too much.
 pub fn mz_correction_processing(
     py: Python,
     spectrum_list: Vec<Spectrum>,
@@ -25,11 +25,11 @@ pub fn mz_correction_processing(
     output_directory: &str,
     ordered_columns: &[String],
     update: bool,
-    // Filtre low_resolution_ms2 de l'onglet Filters (actif par défaut) : faux = aucun spectre supprimé pour
-    // basse résolution ; ses spectres passent alors le crash-test sans être testés (aucun pic précis).
+    // low_resolution_ms2 filter of the Filters tab (active by default): false = no spectrum deleted for
+    // low resolution; its spectra then pass the crash test without being tested (no precise peak).
     low_resolution: bool,
-    // Filtre ms2_chemical_crash_test de l'onglet Filters (actif par défaut) : faux = aucun spectre supprimé
-    // par le crash-test chimique.
+    // ms2_chemical_crash_test filter of the Filters tab (active by default): false = no spectrum deleted
+    // by the chemical crash test.
     crash_test: bool,
     progress_callback: Option<PyObject>,
     total_items_callback: Option<PyObject>,
@@ -63,14 +63,14 @@ pub fn mz_correction_processing(
     let mut skipped_empty_formula = 0;
     let mut skipped_theorical_0 = 0;
     let mut skipped_mz_range = 0;
-    // Spectres supprimés, par motif (dans l'ordre de première apparition), écrits à la fin dans DELETED_SPECTRUMS
+    // Deleted spectra, by reason (in order of first appearance), written at the end into DELETED_SPECTRUMS
     let mut deleted: Vec<(String, Vec<std::collections::HashMap<String, String>>)> = Vec::new();
     
-    // Les spectres sont DÉPLACÉS paquet par paquet (et non copiés) : avant, chaque spectre était copié et la liste
-    // d'origine restait entière jusqu'à la fin de l'étape, à côté de la liste corrigée (deux fois la mémoire).
+    // The spectra are MOVED batch by batch (not copied): before, each spectrum was copied and the original
+    // list stayed whole until the end of the step, next to the corrected list (twice the memory).
     let mut remaining = spectrum_list.into_iter();
     loop {
-        crate::stop::check()?; // arrêt demandé (stop.rs)
+        crate::stop::check()?; // stop requested (stop.rs)
         let chunk: Vec<Spectrum> = remaining.by_ref().take(batch_size).collect();
         if chunk.is_empty() {
             break;
@@ -102,13 +102,13 @@ pub fn mz_correction_processing(
                             new_spec.metadata.insert("EXACT_MASS_RDKit".to_string(), theorical_mz.to_string());
                             final_formula = precursor_formula;
                         } else {
-                            // Cherche un meilleur adduit
+                            // Look for a better adduct
                             let adduct_dict = if ion_mode == "positive" { &adduct_massdiff_pos } else { &adduct_massdiff_neg };
                             
-                            // On évalue tous les adduits candidats, puis on garde le plus proche (écart < 1.0).
-                            // En cas d'égalité (ex. [M+Cl]- et [2M+2Cl]2- ont exactement le même m/z),
-                            // on garde l'adduit le plus simple : voir best_candidate. Avant, l'égalité était
-                            // tranchée par l'ordre de parcours de la HashMap, tiré au hasard à chaque lancement.
+                            // Evaluate every candidate adduct, then keep the closest one (difference < 1.0).
+                            // On a tie (e.g. [M+Cl]- and [2M+2Cl]2- have exactly the same m/z),
+                            // keep the simplest adduct: see best_candidate. Before, the tie was
+                            // broken by the HashMap iteration order, random on each run.
                             let mut candidates: Vec<(f64, &String, String, f64)> = Vec::new();
                             for candidate_adduct in adduct_dict.keys() {
                                 let cand_formula = adduct_mass_calculator::apply_adduct_to_formula(&formula, candidate_adduct);
@@ -150,7 +150,7 @@ pub fn mz_correction_processing(
                 }
 
                 // ==========================================
-                // ÉTAPE 5 : VÉRIFICATION MS2 & CRASH TEST
+                // STEP 5: MS2 CHECK & CRASH TEST
                 // ==========================================
                 
                 let precursor_mz_val = new_spec.metadata.get("PRECURSORMZ").and_then(|v| v.parse::<f64>().ok());
@@ -163,8 +163,8 @@ pub fn mz_correction_processing(
                     }
                 }
 
-                // Exclure les pics proches du précurseur (DELTA_PRECURSOR = 17.0 Th)
-                // et extraire le nombre de décimales significatives
+                // Exclude peaks close to the precursor (DELTA_PRECURSOR = 17.0 Th)
+                // and extract the number of significant decimals
                 let mut valid_peaks = Vec::new();
                 for &(mz, int) in &new_spec.peaks {
                     if let Some(pmz) = precursor_mz_val {
@@ -180,16 +180,16 @@ pub fn mz_correction_processing(
                     valid_peaks.push((mz, int, dec));
                 }
                 
-                // Trier par intensité décroissante
+                // Sort by decreasing intensity
                 valid_peaks.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
                 
-                // Prendre les N_TOP = 2 plus intenses
+                // Take the N_TOP = 2 most intense
                 let top: Vec<&(f64, f64, usize)> = valid_peaks.iter().take(2).collect();
                 
                 if !top.is_empty() {
-                    // Niveau 1 : vérification décimale (MIN_DECIMALS = 3).
-                    // Pas pour le GC (règle unique is_gc_spectrum) : un spectre GC-EI est par nature en masse nominale.
-                    // Le crash-test ci-dessous reste appliqué : il n'utilise que les pics à 3 décimales ou plus.
+                    // Level 1: decimal check (MIN_DECIMALS = 3).
+                    // Not for GC (single rule is_gc_spectrum): a GC-EI spectrum is nominal mass by nature.
+                    // The crash test below still applies: it only uses peaks with 3 decimals or more.
                     let is_gc = crate::globals_vars::is_gc_spectrum(
                         crate::globals_vars::input_filename(&new_spec.metadata),
                         new_spec.metadata.get("INSTRUMENTTYPE").map(|s| s.as_str()).unwrap_or(""),
@@ -198,7 +198,7 @@ pub fn mz_correction_processing(
                         return Err(("low_res", new_spec));
                     }
                     
-                    // Niveau 2 : Crash-Test Chimique (PPM_TOL = 20.0)
+                    // Level 2: Chemical Crash Test (PPM_TOL = 20.0)
                     let precise: Vec<&&(f64, f64, usize)> = top.iter().filter(|p| p.2 >= 3).collect();
                     let mut has_valid_peak = false;
                     
@@ -237,7 +237,7 @@ pub fn mz_correction_processing(
                     "skip_mz_range" => { skipped_mz_range += 1; continue; }
                     _ => continue,
                 };
-                // Texte des pics écrit dans le fichier de suppression (il n'est plus gardé dans les métadonnées)
+                // Peaks text written to the deletion file (it is no longer kept in the metadata)
                 let peaks_list = crate::spectrum::peaks_list_text(&spec);
                 let mut meta = spec.metadata;
                 meta.insert("PEAKS_LIST".to_string(), peaks_list);
@@ -255,7 +255,7 @@ pub fn mz_correction_processing(
         }
     }
 
-    // Écriture des suppressions, au même format que les autres fichiers de DELETED_SPECTRUMS
+    // Write the deletions, in the same format as the other DELETED_SPECTRUMS files
     if !deleted.is_empty() {
         let del_dir = std::path::Path::new(output_directory).join("DELETED_SPECTRUMS");
         std::fs::create_dir_all(&del_dir)?;
@@ -267,20 +267,20 @@ pub fn mz_correction_processing(
 }
 
 
-/// Écart de m/z en dessous duquel deux adduits sont considérés à égalité (absorbe les arrondis
-/// des calculs en virgule flottante ; très en dessous de toute précision d'instrument).
+/// m/z difference below which two adducts are considered tied (absorbs floating-point
+/// rounding; far below any instrument precision).
 const ADDUCT_TIE_TOLERANCE: f64 = 1e-9;
 
-/// Ordre de préférence entre adduits à égalité : le moins de molécules M, puis la charge la plus
-/// faible, puis l'ordre alphabétique. Un adduit au format non reconnu passe après les autres.
+/// Order of preference between tied adducts: fewest M molecules, then lowest charge,
+/// then alphabetical order. An adduct in an unrecognized format comes after the others.
 fn adduct_simplicity(adduct: &str) -> (u32, u32, &str) {
     let (n, z) = adduct_mass_calculator::adduct_nmol_and_charge(adduct).unwrap_or((u32::MAX, u32::MAX));
     (n, z, adduct)
 }
 
-/// Choisit l'adduit le plus proche parmi `candidates` (écart, adduit, formule, m/z), à condition
-/// que l'écart soit < `max_delta`. Parmi les adduits à égalité (à ADDUCT_TIE_TOLERANCE près),
-/// le plus simple gagne. Le résultat ne dépend pas de l'ordre des candidats.
+/// Picks the closest adduct among `candidates` (difference, adduct, formula, m/z), provided
+/// the difference is < `max_delta`. Among tied adducts (within ADDUCT_TIE_TOLERANCE),
+/// the simplest wins. The result does not depend on the order of the candidates.
 fn best_candidate<'a, 'b>(candidates: &'a [(f64, &'b String, String, f64)], max_delta: f64) -> Option<&'a (f64, &'b String, String, f64)> {
     let min_delta = candidates.iter().map(|c| c.0).filter(|d| !d.is_nan()).fold(f64::INFINITY, f64::min);
     if !(min_delta < max_delta) {
@@ -306,36 +306,36 @@ mod tests {
     }
 
     #[test]
-    fn egalite_l_adduit_le_plus_simple_gagne() {
+    fn tie_simplest_adduct_wins() {
         assert_eq!(pick(&[(0.001, "[2M+2Cl]2-"), (0.001, "[M+Cl]-")]).as_deref(), Some("[M+Cl]-"));
         assert_eq!(pick(&[(0.001, "[M+Cl]-"), (0.001, "[2M+2Cl]2-")]).as_deref(), Some("[M+Cl]-"));
-        // Écart minuscule dû aux arrondis : toujours considéré comme une égalité
+        // Tiny difference due to rounding: still considered a tie
         assert_eq!(pick(&[(0.001 + 1e-12, "[M+Cl]-"), (0.001, "[2M+2Cl]2-")]).as_deref(), Some("[M+Cl]-"));
     }
 
     #[test]
-    fn le_plus_proche_gagne_toujours_sans_egalite() {
+    fn closest_always_wins_without_tie() {
         assert_eq!(pick(&[(0.002, "[M+Cl]-"), (0.001, "[2M+2Cl]2-")]).as_deref(), Some("[2M+2Cl]2-"));
         assert_eq!(pick(&[(0.5, "[M-H]-"), (0.3, "[M+FA-H]-"), (0.9, "[M+Cl]-")]).as_deref(), Some("[M+FA-H]-"));
     }
 
     #[test]
-    fn rien_sous_le_seuil_aucun_adduit() {
+    fn nothing_below_threshold_no_adduct() {
         assert_eq!(pick(&[(1.0, "[M-H]-"), (1.5, "[M+Cl]-")]), None);
         assert_eq!(pick(&[]), None);
     }
 
     #[test]
-    fn resultat_independant_de_l_ordre() {
+    fn result_independent_of_order() {
         let base = [(0.004, "[M-H]-"), (0.001, "[2M+2Cl]2-"), (0.001, "[M+Cl]-"), (0.001, "[3M+3Cl]3-"), (0.2, "[M+FA-H]-")];
-        let attendu = pick(&base);
+        let expected = pick(&base);
         let mut v = base.to_vec();
         for i in 0..v.len() {
             v.rotate_left(1);
-            assert_eq!(pick(&v), attendu, "ordre {i}");
+            assert_eq!(pick(&v), expected, "order {i}");
             v.reverse();
-            assert_eq!(pick(&v), attendu, "ordre inversé {i}");
+            assert_eq!(pick(&v), expected, "reversed order {i}");
         }
-        assert_eq!(attendu.as_deref(), Some("[M+Cl]-"));
+        assert_eq!(expected.as_deref(), Some("[M+Cl]-"));
     }
 }

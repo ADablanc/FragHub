@@ -6,32 +6,32 @@ use rayon::prelude::*;
 use std::collections::HashMap;
 use crate::parsers::raw_metadata::RawMetadata;
 
-// 1. La structure pour passer les données entre les cœurs CPU sans bloquer Python
-/// Structure interne pour le multithreading.
+// 1. The structure used to pass data between CPU cores without blocking Python
+/// Internal structure for multithreading.
 ///
-/// Pour un développeur Python : En Python, les objets créés dans différents processus
-/// doivent être sérialisés (Pickle) pour être renvoyés au processus principal, ce qui est très lent.
-/// En Rust, on passe cette structure entre les threads (cœurs CPU) de manière ultra-rapide
-/// et sans copie superflue de la mémoire.
+/// For a Python developer: in Python, objects created in different processes
+/// must be serialised (Pickle) to be sent back to the main process, which is very slow.
+/// In Rust, this structure is passed between threads (CPU cores) extremely quickly
+/// and without unnecessary memory copies.
 struct ParsedSpectrum {
-    metadata: RawMetadata, // champs bruts, dans l'ordre du fichier
+    metadata: RawMetadata, // raw fields, in file order
     peaks: Vec<Vec<f64>>,
 }
 
-/// Fonction principale de parsing MGF via Rayon.
+/// Main MGF parsing function, using Rayon.
 ///
 /// # Arguments
-/// * `py` (Python) : Le token PyO3.
-/// * `final_mgf` (Vec<String>) : Les spectres MGF bruts.
-/// * `keys_dict` (HashMap<String, String>) : Mapping des clés.
-/// * `keys_list` (Vec<String>) : Liste des clés à conserver.
-/// * `progress_callback` (Option<PyObject>) : Callback de progression.
-/// * `total_items_callback` (Option<PyObject>) : Callback de total.
-/// * `prefix_callback` (Option<PyObject>) : Callback du préfixe.
-/// * `item_type_callback` (Option<PyObject>) : Callback du type.
+/// * `py` (Python) : The PyO3 token.
+/// * `final_mgf` (Vec<String>) : The raw MGF spectra.
+/// * `keys_dict` (HashMap<String, String>) : Key mapping.
+/// * `keys_list` (Vec<String>) : List of keys to keep.
+/// * `progress_callback` (Option<PyObject>) : Progress callback.
+/// * `total_items_callback` (Option<PyObject>) : Total callback.
+/// * `prefix_callback` (Option<PyObject>) : Prefix callback.
+/// * `item_type_callback` (Option<PyObject>) : Type callback.
 ///
 /// # Returns
-/// * `PyResult<Vec<Spectrum>>` : La liste de spectres parsés.
+/// * `PyResult<Vec<Spectrum>>` : The list of parsed spectra.
 pub fn mgf_to_dict_processing(
     py: Python,
     final_mgf: Vec<String>,
@@ -51,31 +51,31 @@ pub fn mgf_to_dict_processing(
     let mut result_list = Vec::new();
     let mut processed = 0;
 
-    // Découpage par paquets (chunks) comme dans votre version Python
+    // Split into chunks as in your Python version
     let chunk_size = 2000;
 
-    // Textes bruts consommés paquet par paquet : chaque paquet est libéré dès qu'il est lu (avant, tout le fichier
-    // restait en mémoire jusqu'à la fin de la lecture, en plus des spectres lus)
+    // Raw texts consumed chunk by chunk: each chunk is freed as soon as it is read (previously, the whole file
+    // stayed in memory until the end of reading, on top of the spectra read)
     let mut remaining = final_mgf.into_iter();
     loop {
-        crate::stop::check()?; // arrêt demandé (stop.rs)
+        crate::stop::check()?; // stop requested (stop.rs)
         let chunk: Vec<String> = remaining.by_ref().take(chunk_size).collect();
         if chunk.is_empty() {
             break;
         }
 
         // ====================================================================
-        // ÉTAPE 1 : MULTITHREADING PUR RUST (Équivalent de ThreadPoolExecutor)
+        // STEP 1: PURE RUST MULTITHREADING (equivalent of ThreadPoolExecutor)
         // ====================================================================
         let parsed_chunk: Vec<ParsedSpectrum> = chunk.par_iter().filter_map(|spectrum| {
-            // Attention : Assurez-vous d'avoir bien retiré le "?" dans globals_vars.rs
-            // pour METADATA_PEAK_LIST_SPLIT_PATTERN_MGF comme discuté précédemment !
+            // Warning: make sure the "?" has been removed in globals_vars.rs
+            // for METADATA_PEAK_LIST_SPLIT_PATTERN_MGF as discussed earlier!
             {
-                // Spectre sans pics : métadonnées lues, liste de pics vide ; il est ensuite supprimé avec le motif
-                // « peaks list is empty » (écrit dans DELETED_SPECTRUMS) au lieu d'être écarté ici sans trace.
+                // Spectrum without peaks: metadata read, empty peak list; it is then deleted with the reason
+                // "peaks list is empty" (written to DELETED_SPECTRUMS) instead of being dropped here without a trace.
                 let caps = crate::globals_vars::METADATA_PEAK_LIST_SPLIT_PATTERN_MGF.captures(spectrum);
                 let peaks_str = caps.as_ref().and_then(|c| c.get(2)).map_or("", |m| m.as_str());
-                // Sans pics, tout le bloc (jusqu'à sa dernière ligne, même sans retour à la ligne final)
+                // Without peaks, the whole block (up to its last line, even without a final line break)
                 let metadata_str = if peaks_str.trim().is_empty() { spectrum.as_str() }
                     else { caps.as_ref().and_then(|c| c.get(1)).map_or(spectrum.as_str(), |m| m.as_str()) };
 
@@ -83,7 +83,7 @@ pub fn mgf_to_dict_processing(
                     let mut metadata_dict = RawMetadata::default();
                     let mut real_fields = 0usize;
 
-                    // Extraction des métadonnées
+                    // Metadata extraction
                     for m in crate::globals_vars::METADATA_PATTERN_MGF.captures_iter(metadata_str) {
                         let k_raw = m.get(1).unwrap().as_str();
                         let v_raw = m.get(2).unwrap().as_str();
@@ -94,39 +94,39 @@ pub fn mgf_to_dict_processing(
                         metadata_dict.insert(k, v);
                     }
 
-                    // Au moins un champ en plus du nom et de l'empreinte du fichier (ajoutés par le lecteur)
+                    // At least one field besides the file name and hash (added by the reader)
                     if real_fields > 0 {
                         let mut peaks_array = Vec::new();
 
-                        // Extraction des pics
+                        // Peak extraction
                         for (mz, int) in crate::globals_vars::peak_pairs(peaks_str) {
                             let mz = mz.replace(",", ".").parse::<f64>().unwrap_or(0.0);
                             let int = int.replace(",", ".").parse::<f64>().unwrap_or(0.0);
                             peaks_array.push(vec![mz, int]);
                         }
 
-                        // Métadonnées présentes : spectre gardé, même sans pics (supprimé plus tard avec son motif)
+                        // Metadata present: spectrum kept, even without peaks (deleted later with its reason)
                         return Some(ParsedSpectrum { metadata: metadata_dict, peaks: peaks_array });
                     }
                 }
             }
-            None // Équivalent de "if not metadata or not peak_list: return None"
+            None // Equivalent of "if not metadata or not peak_list: return None"
         }).collect();
 
         // ====================================================================
-        // ÉTAPE 2 : Mapping et création du dictionnaire (RUST NATIVE)
+        // STEP 2: Mapping and dictionary creation (RUST NATIVE)
         // ====================================================================
         for parsed in parsed_chunk {
             let mut spec = Spectrum::default();
 
-            // Renommage vers les clés FragHub : si deux champs donnent la même clé, le premier du fichier gagne
+            // Renaming to FragHub keys: if two fields give the same key, the first one in the file wins
             parsed.metadata.map_into(&keys_dict, |mapped| keys_list.iter().any(|k| k == mapped), &mut spec.metadata);
             spec.metadata.insert("DATABASE_NAME".to_string(), db_name.clone());
 
-            // Ajout de la liste de pics
+            // Adding the peak list
             spec.peaks = parsed.peaks.into_iter().map(|p| (p[0], p[1])).collect();
 
-            // Complétion des clés manquantes
+            // Filling in missing keys
             for key in &keys_list {
                 if !spec.metadata.contains_key(key) && key != "PEAKS_LIST" { 
                     spec.metadata.insert(key.clone(), "".to_string()); 
@@ -137,7 +137,7 @@ pub fn mgf_to_dict_processing(
         }
 
         // ====================================================================
-        // ÉTAPE 3 : MISE À JOUR DE LA BARRE DE PROGRESSION VUE.JS
+        // STEP 3: VUE.JS PROGRESS BAR UPDATE
         // ====================================================================
         processed += chunk.len();
         if let Some(cb) = &progress_callback { cb.call1(py, (processed,))?; }
@@ -151,8 +151,8 @@ mod tests {
     use super::*;
     use crate::loaders::test_support::with_py;
 
-    /// Spectres lus à partir de blocs tels que les donne le lecteur MGF (nom et empreinte du fichier en tête,
-    /// sans la ligne END IONS)
+    /// Spectra read from blocks as given by the MGF reader (file name and hash at the top,
+    /// without the END IONS line)
     fn parse(blocks: &[&str]) -> Vec<Spectrum> {
         let keys: HashMap<String, String> = [("filename", "FILENAME"), ("filehash", "FILEHASH"), ("name", "NAME"),
             ("pepmass", "PRECURSORMZ"), ("spectrumid", "SPECTRUMID"), ("smiles", "SMILES"), ("ionmode", "IONMODE"),
@@ -164,8 +164,8 @@ mod tests {
     }
 
     #[test]
-    fn champs_renommes_et_pics_lus() {
-        // Extrait réel du MGF GNPS (CCMSLIB00000001547) ; pics séparés par un espace ou une tabulation
+    fn fields_renamed_and_peaks_read() {
+        // Real excerpt from the GNPS MGF (CCMSLIB00000001547); peaks separated by a space or a tab
         let out = parse(&["PEPMASS=981.54\nCHARGE=0\nMSLEVEL=2\nIONMODE=Positive\nNAME=3-Des-Microcystein_LR M+H\nSMILES=CC(C)CC1NC(=O)C(C)NC(=O)C(=C)N(C)C(=O)CCC\nSPECTRUMID=CCMSLIB00000001547\nSCANS=1\n289.286377\t8068.0\n295.545288 22507.0\n298.489624 3925.0"]);
         assert_eq!(out.len(), 1);
         let m = &out[0].metadata;
@@ -176,38 +176,38 @@ mod tests {
         assert_eq!(m["FILENAME"], "lib.mgf");
         assert_eq!(m["FILEHASH"], "h");
         assert_eq!(m["DATABASE_NAME"], "GNPS");
-        // Champ attendu mais absent du fichier : vide. Champs hors liste (CHARGE, MSLEVEL, SCANS) : pas gardés
+        // Expected field missing from the file: empty. Fields outside the list (CHARGE, MSLEVEL, SCANS): not kept
         assert_eq!(m["RT"], "");
         assert!(!m.contains_key("SCANS") && !m.contains_key("CHARGE") && !m.contains_key("MSLEVEL"));
         assert_eq!(out[0].peaks, vec![(289.286377, 8068.0), (295.545288, 22507.0), (298.489624, 3925.0)]);
     }
 
     #[test]
-    fn pics_en_ecriture_scientifique() {
-        // Majuscule ou minuscule, avec ou sans signe ; virgule décimale dans l'intensité ; « m/z:intensité »
+    fn peaks_in_scientific_notation() {
+        // Upper or lower case, with or without sign; decimal comma in the intensity; "m/z:intensity"
         let out = parse(&["NAME=X\n1.0012E+02 1.5E+05\n2.5e2 3e-1\n300 2E3\n350.5 12,5\n400.25:7"]);
         assert_eq!(out[0].peaks, vec![(100.12, 150000.0), (250.0, 0.3), (300.0, 2000.0), (350.5, 12.5), (400.25, 7.0)]);
-        // Virgule décimale dans le m/z aussi (avant : aucun pic lu, spectre supprimé)
+        // Decimal comma in the m/z too (previously: no peak read, spectrum deleted)
         let out = parse(&["NAME=X\n56,0495 20\n69,0447\t15,5\n83.0604 10"]);
         assert_eq!(out[0].peaks, vec![(56.0495, 20.0), (69.0447, 15.5), (83.0604, 10.0)]);
     }
 
     #[test]
-    fn spectre_sans_pics_garde_pour_etre_supprime_avec_son_motif() {
-        // Métadonnées sans pics : spectre gardé avec une liste vide (supprimé ensuite, « peaks list is empty »)
+    fn spectrum_without_peaks_kept_to_be_deleted_with_its_reason() {
+        // Metadata without peaks: spectrum kept with an empty list (deleted later, "peaks list is empty")
         let out = parse(&["NAME=X\nSPECTRUMID=CCMSLIB1", "NAME=Y\nPEPMASS=100.5\n50.1 3"]);
         assert_eq!(out.len(), 2);
         assert_eq!(out[0].metadata["SPECTRUMID"], "CCMSLIB1");
         assert!(out[0].peaks.is_empty());
         assert_eq!(out[1].peaks, vec![(50.1, 3.0)]);
-        // Bloc sans aucun champ (seulement le nom et l'empreinte ajoutés par le lecteur) : pas un spectre
+        // Block without any field (only the file name and hash added by the reader): not a spectrum
         assert!(parse(&[""]).is_empty());
         assert!(parse(&["50.1 3\n60.2 4"]).is_empty());
     }
 
     #[test]
-    fn un_spectre_par_bloc_dans_l_ordre_du_fichier() {
-        // Plus de blocs qu'un paquet de lecture (2000) : aucun perdu, ordre gardé
+    fn one_spectrum_per_block_in_file_order() {
+        // More blocks than one read chunk (2000): none lost, order kept
         let blocks: Vec<String> = (0..4100).map(|i| format!("NAME=S{i}\n{}.5 1", i + 50)).collect();
         let refs: Vec<&str> = blocks.iter().map(|s| s.as_str()).collect();
         let out = parse(&refs);

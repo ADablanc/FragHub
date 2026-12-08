@@ -1,29 +1,29 @@
 // src/normalizer/check_for_bad_adduct.rs
 use std::collections::HashMap;
 
-/// Motif de suppression d'un spectre dont le mode d'ionisation reste inconnu (ni écrit, ni déductible de l'adduit).
+/// Deletion reason for a spectrum whose ionization mode stays unknown (neither written nor deducible from the adduct).
 pub const IONMODE_MISSING_REASON: &str =
     "spectrum deleted because its ionization mode is missing or invalid and cannot be deduced from the adduct";
 
-/// Complète l'adduit quand il manque ou est écrit en abrégé. Passe AVANT le recalcul du m/z manquant,
-/// qui a besoin de l'adduit :
-/// - spectre in silico sans adduit : [M+H]+ en mode positif, [M-H]- en mode négatif ;
-/// - forme courte "M" : [M]+ ou [M]- selon le mode.
-/// Avant, ces compléments étaient faits dans check_for_bad_adduct, donc après le recalcul : le m/z
-/// manquant de ces spectres ne pouvait jamais être recalculé.
+/// Completes the adduct when it is missing or abbreviated. Runs BEFORE the recalculation of the missing m/z,
+/// which needs the adduct:
+/// - in silico spectrum without adduct: [M+H]+ in positive mode, [M-H]- in negative mode;
+/// - short form "M": [M]+ or [M]- depending on the mode.
+/// These completions used to be done in check_for_bad_adduct, hence after the recalculation: the missing m/z
+/// of these spectra could never be recalculated.
 ///
 /// # Arguments
-/// * `metadata_dict` (HashMap<String, String>) : Dictionnaire contenant les métadonnées.
+/// * `metadata_dict` (HashMap<String, String>): Dictionary containing the metadata.
 ///
 /// # Returns
-/// * `HashMap<String, String>` : Le dictionnaire, avec l'adduit complété si besoin.
+/// * `HashMap<String, String>`: The dictionary, with the adduct completed if needed.
 pub fn complete_adduct(mut metadata_dict: HashMap<String, String>) -> HashMap<String, String> {
     let adduct = metadata_dict.get("PRECURSORTYPE").cloned().unwrap_or_default();
     let predicted = metadata_dict.get("PREDICTED").cloned().unwrap_or_default();
     let positive = match metadata_dict.get("IONMODE").map(|s| s.as_str()) {
         Some("positive") => true,
         Some("negative") => false,
-        _ => return metadata_dict, // mode inconnu : rien à compléter
+        _ => return metadata_dict, // unknown mode: nothing to complete
     };
 
     if predicted == "true" && adduct.is_empty() {
@@ -36,19 +36,19 @@ pub fn complete_adduct(mut metadata_dict: HashMap<String, String>) -> HashMap<St
     metadata_dict
 }
 
-/// Vérifie que l'adduct est cohérent avec le mode d'ionisation, et que ce mode est connu.
+/// Checks that the adduct is consistent with the ionization mode, and that this mode is known.
 ///
-/// Pour un développeur Python : Retourne `Option<HashMap>` pour propager une suppression silencieusement.
-/// Le `deletion_reason` est passé par `&mut` pour permettre à la fonction de modifier la raison
-/// visible par le rapporteur final en cas de suppression (renvoi de `None`).
+/// For a Python developer: Returns `Option<HashMap>` to propagate a deletion silently.
+/// `deletion_reason` is passed by `&mut` so the function can set the reason
+/// seen by the final reporter in case of deletion (returning `None`).
 ///
 /// # Arguments
-/// * `metadata_dict` (HashMap<String, String>) : Dictionnaire contenant les métadonnées.
-/// * `deletion_reason` (&mut Option<String>) : Pointeur mutable pour stocker la raison de suppression.
-/// * `context` (&NormalizerContext) : Dictionnaires de référence pour les adducts.
+/// * `metadata_dict` (HashMap<String, String>): Dictionary containing the metadata.
+/// * `deletion_reason` (&mut Option<String>): Mutable pointer to store the deletion reason.
+/// * `context` (&NormalizerContext): Reference dictionaries for the adducts.
 ///
 /// # Returns
-/// * `Option<HashMap<String, String>>` : Dictionnaire valide ou `None` si incohérent.
+/// * `Option<HashMap<String, String>>`: Valid dictionary or `None` if inconsistent.
 pub fn check_for_bad_adduct(
     metadata_dict: HashMap<String, String>,
     deletion_reason: &mut Option<String>,
@@ -60,18 +60,18 @@ pub fn check_for_bad_adduct(
     let instrument_type = metadata_dict.get("INSTRUMENTTYPE").cloned().unwrap_or_default();
     let filename = crate::globals_vars::input_filename(&metadata_dict).to_string();
 
-    // 1. Spectres GC (ionisation électronique) : pas d'adduit, c'est normal
+    // 1. GC spectra (electron ionization): no adduct, this is normal
     if crate::globals_vars::is_gc_spectrum(&filename, &instrument_type) && adduct.is_empty() {
         return keep_if_ion_mode_known(metadata_dict, &ion_mode, deletion_reason);
     }
 
-    // 2. Valider le format de l'adduct
+    // 2. Validate the adduct format
     if !crate::globals_vars::IS_ADDUCT_PATTERN.is_match(&adduct) {
         *deletion_reason = Some("spectrum deleted because its adduct field is empty or the value entered is not an adduct".to_string());
-        return None; // Suppression du spectre
+        return None; // Spectrum deleted
     }
 
-    // 3. Valider la cohérence Adduct / Ion Mode grâce aux dictionnaires en RAM (`context.adduct_massdiff_neg`)
+    // 3. Validate Adduct / Ion Mode consistency using the in-RAM dictionaries (`context.adduct_massdiff_neg`)
     if ion_mode == "positive" {
         if context.adduct_massdiff_neg.contains_key(&adduct) {
             *deletion_reason = Some("spectrum deleted because the adduct corresponds to the wrong ionization mode (neg adduct in pos ionmode).".to_string());
@@ -84,12 +84,12 @@ pub fn check_for_bad_adduct(
         }
     }
 
-    // 4. Le mode d'ionisation doit être connu (sinon le spectre ne peut être rangé ni en POS ni en NEG :
-    //    avant, il disparaissait au splitter sans apparaître dans DELETED_SPECTRUMS)
+    // 4. The ionization mode must be known (otherwise the spectrum can be filed neither in POS nor in NEG:
+    //    it used to vanish at the splitter without appearing in DELETED_SPECTRUMS)
     keep_if_ion_mode_known(metadata_dict, &ion_mode, deletion_reason)
 }
 
-/// Garde le spectre si son mode d'ionisation est "positive" ou "negative", sinon le supprime avec un motif.
+/// Keeps the spectrum if its ionization mode is "positive" or "negative", otherwise deletes it with a reason.
 fn keep_if_ion_mode_known(
     metadata_dict: HashMap<String, String>,
     ion_mode: &str,
@@ -131,56 +131,56 @@ mod tests {
     }
 
     #[test]
-    fn spectres_gc_et_ei_sans_adduit_gardes() {
-        // Cas réels supprimés à tort avant (MoNA, MassBank) : ionisation électronique, pas d'adduit
+    fn gc_and_ei_spectra_without_adduct_kept() {
+        // Real cases wrongly deleted before (MoNA, MassBank): electron ionization, no adduct
         assert!(check(&[("INSTRUMENTTYPE", "EI-B"), ("IONMODE", "positive"), ("FILENAME", "MoNA.msp")]));
         assert!(check(&[("INSTRUMENTTYPE", "EI-EBEB"), ("IONMODE", "positive"), ("FILENAME", "MassBank.msp")]));
         assert!(check(&[("INSTRUMENTTYPE", "GC-EI-TOF"), ("IONMODE", "positive"), ("FILENAME", "a.msp")]));
-        // Fichier marqué _GC (README), type d'instrument inconnu
+        // File marked _GC (README), unknown instrument type
         assert!(check(&[("INSTRUMENTTYPE", ""), ("IONMODE", "positive"), ("FILENAME", "lib_GC.msp")]));
     }
 
     #[test]
-    fn spectre_lc_sans_adduit_toujours_supprime() {
+    fn lc_spectrum_without_adduct_still_deleted() {
         assert!(!check(&[("INSTRUMENTTYPE", "LC-ESI-QTOF"), ("IONMODE", "positive"), ("FILENAME", "a.msp")]));
         assert!(!check(&[("INSTRUMENTTYPE", ""), ("IONMODE", "positive"), ("FILENAME", "a.msp")]));
     }
 
     #[test]
-    fn mode_inconnu_supprime_avec_un_motif() {
-        // Avant : gardé ici, puis perdu sans trace au splitter
+    fn unknown_mode_deleted_with_a_reason() {
+        // Before: kept here, then lost without trace at the splitter
         let r = reason(&[("PRECURSORTYPE", "[M+H]"), ("IONMODE", ""), ("FILENAME", "a.msp")]);
         assert_eq!(r.as_deref(), Some(IONMODE_MISSING_REASON));
         let r = reason(&[("INSTRUMENTTYPE", "GC-EI-TOF"), ("IONMODE", ""), ("FILENAME", "a.msp")]);
         assert_eq!(r.as_deref(), Some(IONMODE_MISSING_REASON));
-        // Adduit invalide : le motif « adduit » reste prioritaire, comme avant
+        // Invalid adduct: the "adduct" reason still takes priority, as before
         let r = reason(&[("PRECURSORTYPE", ""), ("IONMODE", ""), ("FILENAME", "a.msp")]);
         assert!(r.unwrap().contains("adduct field is empty"));
-        // Mode connu : gardé
+        // Known mode: kept
         assert!(check(&[("PRECURSORTYPE", "[M+H]+"), ("IONMODE", "positive"), ("FILENAME", "a.msp")]));
     }
 
     #[test]
-    fn adduit_complete_avant_le_recalcul_du_mz() {
+    fn adduct_completed_before_mz_recalculation() {
         let m = complete_adduct(fields(&[("PREDICTED", "true"), ("PRECURSORTYPE", ""), ("IONMODE", "positive")]));
         assert_eq!(m["PRECURSORTYPE"], "[M+H]+");
         let m = complete_adduct(fields(&[("PREDICTED", "true"), ("PRECURSORTYPE", ""), ("IONMODE", "negative")]));
         assert_eq!(m["PRECURSORTYPE"], "[M-H]-");
         let m = complete_adduct(fields(&[("PREDICTED", "false"), ("PRECURSORTYPE", "M"), ("IONMODE", "negative")]));
         assert_eq!(m["PRECURSORTYPE"], "[M]-");
-        // Expérimental sans adduit, ou mode inconnu : inchangé
+        // Experimental without adduct, or unknown mode: unchanged
         let m = complete_adduct(fields(&[("PREDICTED", "false"), ("PRECURSORTYPE", ""), ("IONMODE", "positive")]));
         assert_eq!(m["PRECURSORTYPE"], "");
         let m = complete_adduct(fields(&[("PREDICTED", "true"), ("PRECURSORTYPE", ""), ("IONMODE", "")]));
         assert_eq!(m["PRECURSORTYPE"], "");
-        // Adduit déjà présent : inchangé
+        // Adduct already present: unchanged
         let m = complete_adduct(fields(&[("PREDICTED", "true"), ("PRECURSORTYPE", "[M+Na]+"), ("IONMODE", "positive")]));
         assert_eq!(m["PRECURSORTYPE"], "[M+Na]+");
     }
 
     #[test]
-    fn adduit_du_mauvais_mode_supprime() {
-        // Tables des adduits remplies comme par datas/adduct_to_convert.csv
+    fn adduct_of_wrong_mode_deleted() {
+        // Adduct tables filled as from datas/adduct_to_convert.csv
         let mut c = context();
         c.adduct_massdiff_pos.insert("[M+H]+".to_string(), 1.007276);
         c.adduct_massdiff_neg.insert("[M-H]-".to_string(), -1.007276);
@@ -193,11 +193,11 @@ mod tests {
         assert!(!kept && reason.contains("neg adduct in pos ionmode"), "{reason}");
         let (kept, reason) = run("[M+H]+", "negative");
         assert!(!kept && reason.contains("pos adduct in neg ionmode"), "{reason}");
-        // Adduit du bon mode, ou adduit bien écrit mais absent des tables : gardé
+        // Adduct of the right mode, or well-formed adduct missing from the tables: kept
         assert!(run("[M+H]+", "positive").0);
         assert!(run("[M-H]-", "negative").0);
         assert!(run("[M+Foo]+", "positive").0);
-        // Texte qui n'a pas la forme d'un adduit : supprimé
+        // Text that does not look like an adduct: deleted
         let (kept, reason) = run("pas un adduit", "positive");
         assert!(!kept && reason.contains("not an adduct"), "{reason}");
     }

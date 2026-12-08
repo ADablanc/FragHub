@@ -3,8 +3,8 @@ use std::collections::HashMap;
 use once_cell::sync::Lazy;
 use regex::Regex;
 
-// Énergie de collision écrite en texte : un nombre, ou une plage / liste de nombres ("10-30", "20/40", "15,30"),
-// suivi de l'unité (eV, V, NCE) ; plusieurs reliées par « + » ("10-30V+20V").
+// Collision energy written as text: a number, or a range / list of numbers ("10-30", "20/40", "15,30"),
+// followed by the unit (eV, V, NCE); several joined by "+" ("10-30V+20V").
 const NUM: &str = r"\d+(?:[.,]\d+)?";
 fn range() -> String { format!(r"{NUM}(?:\s*(?:-|–|to|/|,)\s*{NUM})*") }
 fn with_unit() -> String {
@@ -12,30 +12,30 @@ fn with_unit() -> String {
     format!(r"{one}(?:\s*\+\s*{one})*")
 }
 
-/// Énergie en fin de nom (GNPS, Metaboanalyst) : "TYRAMINE - 20.0 eV", "LIPOAMIDE - 50.0 eV M+H",
+/// Energy at the end of the name (GNPS, Metaboanalyst): "TYRAMINE - 20.0 eV", "LIPOAMIDE - 50.0 eV M+H",
 /// "Hydroxybenzaldehyde 20eV M-H", "Asperterrol(10-30V+20V)", "Preterramide C(10-30V+35V) M+Na", "… 40 NCE".
-/// L'unité est obligatoire ; un adduit peut suivre (il reste dans le nom pour la lecture de l'adduit).
+/// The unit is mandatory; an adduct may follow (it stays in the name for the adduct reading).
 static NAME_TRAILING_ENERGY: Lazy<Regex> = Lazy::new(|| Regex::new(&format!(
     r"(?i)^(?P<head>.*?\S)(?:\s*-\s+|\s+|\s*\()(?P<e>{})\)?(?P<tail>\s+\[?\d*M[+-][^\s]*)?\s*$", with_unit())).unwrap());
 
-/// Morceau de nom MS-DIAL (séparé par « ; ») qui n'est qu'une énergie : "CE30", "CE 20V", "CE12.5", "30eV".
+/// MS-DIAL name piece (separated by ";") that is only an energy: "CE30", "CE 20V", "CE12.5", "30eV".
 static ENERGY_PIECE: Lazy<Regex> = Lazy::new(|| Regex::new(&format!(
     r"(?i)^(?:CE\s*[:=]?\s*(?P<a>{}(?:\s*(?:eV|V|NCE)\b)?)|(?P<b>{}))$", range(), with_unit())).unwrap());
 
-/// Énergie dans un commentaire (MassBank surtout) : seulement des écritures sans ambiguïté.
+/// Energy in a comment (mostly MassBank): only unambiguous spellings.
 static COMMENT_ENERGY: Lazy<Vec<Regex>> = Lazy::new(|| {
     let value = format!(r"(?:ramp\s*)?{}(?:\s*(?:eV|V|NCE)\b)?", range());
     vec![
-        // MassBank : "PROCESSING averaging of repeated ion fragments at 30.0 NCE within 5 ppm window" (ou "merged")
+        // MassBank: "PROCESSING averaging of repeated ion fragments at 30.0 NCE within 5 ppm window" (or "merged")
         Regex::new(&format!(r"(?i)\brepeated ion fragments at\s+(?P<e>{NUM}\s*(?:NCE|eV|V))\b")).unwrap(),
-        // "CollisionEnergy:102040", "collision energy: 40 eV", "collisionenergy=90" (pas "collision energy 2=81")
+        // "CollisionEnergy:102040", "collision energy: 40 eV", "collisionenergy=90" (not "collision energy 2=81")
         Regex::new(&format!(r"(?i)\bcollision[\s_-]?energy\s*[:=]\s*(?P<e>{value})")).unwrap(),
         // "CE:10 V", "CE:Ramp 5-60 V"
         Regex::new(&format!(r"(?i)(?:^|[^\w])CE\s*[:=]\s*(?P<e>{value})")).unwrap(),
     ]
 });
 
-/// Mention des bibliothèques GNPS de synthèse multiplexée en fin de nom :
+/// Note of the GNPS multiplexed synthesis libraries at the end of the name:
 /// "Acetyl-L-Carnitine_palmitic-acid (known isomers: 0; isobaric peaks: 1)".
 static NAME_ISOMERS_NOTE: Lazy<Regex> = Lazy::new(|| Regex::new(
     r"(?i)^(?P<head>.*?\S)\s*\((?P<note>(?:known isomers|isobaric peaks)[^()]*)\)\s*$").unwrap());
@@ -44,30 +44,30 @@ fn is_empty(v: &str) -> bool {
     crate::globals_vars::EMPTY_PATTERN.is_match(v)
 }
 
-/// Spectre GC / EI : une énergie en eV écrite dans le nom ou le commentaire y est l'énergie d'ionisation
-/// (70 eV), pas une énergie de collision : rien n'est lu.
+/// GC / EI spectrum: an energy in eV written in the name or the comment is the ionization energy there
+/// (70 eV), not a collision energy: nothing is read.
 fn is_gc(metadata_dict: &HashMap<String, String>) -> bool {
     let get = |k: &str| metadata_dict.get(k).map(|s| s.as_str()).unwrap_or("");
     crate::globals_vars::is_gc_spectrum(get("FILENAME"), get("INSTRUMENTTYPE"))
 }
 
-/// Retire du nom ce qui n'est pas le nom de la molécule, sans perdre l'information.
+/// Removes from the name what is not the molecule name, without losing the information.
 ///
-/// - GNPS écrit parfois l'énergie de collision dans le nom : "Cholic acid CollisionEnergy:102040". Elle est
-///   retirée du nom et mise dans COLLISIONENERGY si ce champ est vide (telle qu'elle est écrite : sa mise en
-///   forme sera traitée à part). Avant, seul le JSON GNPS le faisait ; en MSP et MGF, elle restait dans le nom.
-/// - MS-DIAL (MSMS-Public) écrit parfois l'énergie de collision et l'InChIKey en fin de nom, séparées par « ; » :
+/// - GNPS sometimes writes the collision energy in the name: "Cholic acid CollisionEnergy:102040". It is
+///   removed from the name and put into COLLISIONENERGY if that field is empty (as written: its
+///   formatting is handled separately). Before, only the GNPS JSON did this; in MSP and MGF, it stayed in the name.
+/// - MS-DIAL (MSMS-Public) sometimes writes the collision energy and the InChIKey at the end of the name, separated by ";":
 ///   "Piperine; CE0; MXXWOMGUGJBKIW-YPCIICBESA-N" -> "Piperine", "Betaine; CE30; CE10; KWIU…-N" -> "Betaine"
-///   (énergies "30, 10" mises dans COLLISIONENERGY s'il est vide ; "CE0" est repris tel quel, "CE0").
-///   Seuls les derniers morceaux qui sont exactement une InChIKey ou une énergie ("CE30", "CE 20V", "30eV") sont
-///   retirés : deux noms séparés par « ; » ("Isosaxalin; Heraclenol") restent tels quels, et le premier morceau
-///   est toujours gardé. Une énergie au milieu ("Sucrose; AIF; 30eV; MS2Dec") est lue, le nom reste tel quel.
-/// - Bibliothèques GNPS de synthèse multiplexée : "A_B (known isomers: 0; isobaric peaks: 1)" -> "A_B", la mention
-///   étant ajoutée à la fin de COMMENT. Elle décrit l'annotation de ce spectre (structure choisie parmi N isomères),
-///   pas la molécule : elle ne doit pas passer dans le nom (ni dans la base interne, qui reprend les noms).
-/// - GNPS / Metaboanalyst : énergie avec son unité en fin de nom ("TYRAMINE - 20.0 eV",
-///   "LIPOAMIDE - 50.0 eV M+H" -> "LIPOAMIDE M+H", "Asperterrol(10-30V+20V)" -> "Asperterrol"). Pas pour un
-///   spectre GC / EI (70 eV = énergie d'ionisation).
+///   (energies "30, 10" put into COLLISIONENERGY if it is empty; "CE0" is taken as is, "CE0").
+///   Only the last pieces that are exactly an InChIKey or an energy ("CE30", "CE 20V", "30eV") are
+///   removed: two names separated by ";" ("Isosaxalin; Heraclenol") stay as they are, and the first piece
+///   is always kept. An energy in the middle ("Sucrose; AIF; 30eV; MS2Dec") is read, the name stays as is.
+/// - GNPS multiplexed synthesis libraries: "A_B (known isomers: 0; isobaric peaks: 1)" -> "A_B", the note
+///   being appended to COMMENT. It describes the annotation of this spectrum (structure chosen among N isomers),
+///   not the molecule: it must not go into the name (nor into the internal database, which reuses the names).
+/// - GNPS / Metaboanalyst: energy with its unit at the end of the name ("TYRAMINE - 20.0 eV",
+///   "LIPOAMIDE - 50.0 eV M+H" -> "LIPOAMIDE M+H", "Asperterrol(10-30V+20V)" -> "Asperterrol"). Not for a
+///   GC / EI spectrum (70 eV = ionization energy).
 pub fn clean_name_suffixes(mut metadata_dict: HashMap<String, String>) -> HashMap<String, String> {
     let Some(name) = metadata_dict.get("NAME").cloned() else { return metadata_dict };
     let gc = is_gc(&metadata_dict);
@@ -95,7 +95,7 @@ pub fn clean_name_suffixes(mut metadata_dict: HashMap<String, String>) -> HashMa
     if energies.is_empty() && !gc {
         if let Some(c) = NAME_TRAILING_ENERGY.captures(&cleaned) {
             let head = c["head"].trim_end();
-            // "…; CE 20V" est un morceau MS-DIAL (déjà traité), pas une énergie collée au nom
+            // "…; CE 20V" is an MS-DIAL piece (already handled), not an energy attached to the name
             if !head.to_uppercase().ends_with("CE") {
                 energies.push(c["e"].trim().to_string());
                 let tail = c.name("tail").map(|t| t.as_str().trim()).unwrap_or("");
@@ -117,9 +117,9 @@ pub fn clean_name_suffixes(mut metadata_dict: HashMap<String, String>) -> HashMa
     metadata_dict
 }
 
-/// Énergie de collision vide : lue dans le commentaire, seulement sous une écriture sans ambiguïté
-/// ("averaging of repeated ion fragments at 30.0 NCE", "CollisionEnergy:102040", "CE:Ramp 5-60 V"), telle qu'elle est
-/// écrite. Le commentaire n'est pas modifié. Pas pour un spectre GC / EI.
+/// Empty collision energy: read from the comment, only when written unambiguously
+/// ("averaging of repeated ion fragments at 30.0 NCE", "CollisionEnergy:102040", "CE:Ramp 5-60 V"), as it is
+/// written. The comment is not modified. Not for a GC / EI spectrum.
 pub fn collision_energy_from_comment(mut metadata_dict: HashMap<String, String>) -> HashMap<String, String> {
     let current = metadata_dict.get("COLLISIONENERGY").map(|s| s.trim().to_string()).unwrap_or_default();
     if !is_empty(&current) || is_gc(&metadata_dict) {
@@ -137,9 +137,9 @@ pub fn collision_energy_from_comment(mut metadata_dict: HashMap<String, String>)
     metadata_dict
 }
 
-/// Énergie d'un morceau de nom ("CE30" -> "30", "CE 20V" -> "20V", "30eV" -> "30eV"), ou None.
-/// "CE0" est gardé tel qu'il est écrit ("CE0") : « 0 » seul serait pris pour une valeur vide, alors que
-/// MS-DIAL indique bien une énergie nulle (canal basse énergie de l'AIF).
+/// Energy of a name piece ("CE30" -> "30", "CE 20V" -> "20V", "30eV" -> "30eV"), or None.
+/// "CE0" is kept as written ("CE0"): "0" alone would be taken for an empty value, whereas
+/// MS-DIAL really means a zero energy (low-energy channel of AIF).
 fn piece_energy(s: &str) -> Option<String> {
     let s = s.trim();
     let c = ENERGY_PIECE.captures(s)?;
@@ -147,7 +147,7 @@ fn piece_energy(s: &str) -> Option<String> {
     Some(if c.name("a").is_some() && is_empty(&e) { s.to_string() } else { e })
 }
 
-/// Nom sans ses derniers morceaux InChIKey / énergie ; énergies trouvées, dans l'ordre du nom.
+/// Name without its last InChIKey / energy pieces; energies found, in name order.
 fn strip_suffixes(name: &str) -> (String, Vec<String>) {
     let mut end = name.trim_end();
     let mut energies = Vec::new();
@@ -167,7 +167,7 @@ fn strip_suffixes(name: &str) -> (String, Vec<String>) {
     (out, energies)
 }
 
-/// Énergies écrites dans un morceau du milieu du nom ("Sucrose; AIF; 30eV; MS2Dec"), premier morceau exclu.
+/// Energies written in a middle piece of the name ("Sucrose; AIF; 30eV; MS2Dec"), first piece excluded.
 fn middle_energies(name: &str) -> Vec<String> {
     name.split(';').skip(1).filter_map(piece_energy).collect()
 }
@@ -195,21 +195,21 @@ mod tests {
     }
 
     #[test]
-    fn mention_known_isomers_passee_du_nom_au_commentaire() {
-        // GNPS, bibliothèques de synthèse multiplexée (CCMSLIB00017390183, CCMSLIB00017390599)
+    fn known_isomers_note_moved_from_name_to_comment() {
+        // GNPS, multiplexed synthesis libraries (CCMSLIB00017390183, CCMSLIB00017390599)
         let mut m = HashMap::new();
         m.insert("NAME".to_string(), "Acetyl-L-Carnitine_eicosanoic-acid (known isomers: 0; isobaric peaks: 1)".to_string());
         let m = clean_name_suffixes(m);
         assert_eq!(m["NAME"], "Acetyl-L-Carnitine_eicosanoic-acid");
         assert_eq!(m["COMMENT"], "known isomers: 0; isobaric peaks: 1");
-        // Commentaire déjà rempli : mention ajoutée à la fin ; "isobaric peaks in run" aussi
+        // Comment already filled: note appended; "isobaric peaks in run" too
         let mut m = HashMap::new();
         m.insert("NAME".to_string(), "Serotonin_acetoacetamide (known isomers: 0; isobaric peaks in run: 2)".to_string());
         m.insert("COMMENT".to_string(), "autre".to_string());
         let m = clean_name_suffixes(m);
         assert_eq!(m["NAME"], "Serotonin_acetoacetamide");
         assert_eq!(m["COMMENT"], "autre; known isomers: 0; isobaric peaks in run: 2");
-        // Parenthèse ordinaire en fin de nom : inchangée, commentaire non créé
+        // Ordinary parenthesis at the end of the name: unchanged, comment not created
         let mut m = HashMap::new();
         m.insert("NAME".to_string(), "Quercetin (aglycone)".to_string());
         let m = clean_name_suffixes(m);
@@ -218,20 +218,20 @@ mod tests {
     }
 
     #[test]
-    fn energie_du_nom_gardee_pour_tous_les_formats() {
-        // GNPS (même règle qu'avant en JSON, maintenant aussi en MSP et MGF)
+    fn name_energy_kept_for_all_formats() {
+        // GNPS (same rule as before in JSON, now also in MSP and MGF)
         assert_eq!(name_ce("Cholic acid CollisionEnergy:102040", ""), ("Cholic acid".into(), "102040".into()));
         assert_eq!(name_ce("Cholic acid CollisionEnergy:102040", "35"), ("Cholic acid".into(), "35".into()));
-        // MS-DIAL : énergies en fin de nom
+        // MS-DIAL: energies at the end of the name
         assert_eq!(name_ce("Betaine; CE30; CE10; KWIUHFFTVRNATP-UHFFFAOYSA-N", ""), ("Betaine".into(), "30, 10".into()));
-        // "CE0" repris tel quel ; un champ « vide » écrit (0) est remplacé par une vraie valeur
+        // "CE0" taken as is; a written "empty" field (0) is replaced by a real value
         assert_eq!(name_ce("Piperine; CE0; MXXWOMGUGJBKIW-YPCIICBESA-N", ""), ("Piperine".into(), "CE0".into()));
         assert_eq!(name_ce("Truc; CE20", "0"), ("Truc".into(), "20".into()));
     }
 
     #[test]
-    fn energie_et_inchikey_retirees_du_nom() {
-        // Noms réels de MSMS-Public (MS-DIAL)
+    fn energy_and_inchikey_removed_from_name() {
+        // Real names from MSMS-Public (MS-DIAL)
         assert_eq!(name("Piperine; CE0; MXXWOMGUGJBKIW-YPCIICBESA-N"), "Piperine");
         assert_eq!(name("Betaine; CE30; CE10; KWIUHFFTVRNATP-UHFFFAOYSA-N"), "Betaine");
         assert_eq!(name("Truc; MXXWOMGUGJBKIW-YPCIICBESA-N"), "Truc");
@@ -239,12 +239,12 @@ mod tests {
     }
 
     #[test]
-    fn autres_noms_inchanges() {
+    fn other_names_unchanged() {
         assert_eq!(name("Isosaxalin; Heraclenol"), "Isosaxalin; Heraclenol");
         assert_eq!(name("Chrysin"), "Chrysin");
         assert_eq!(name("PC 34:1; CE"), "PC 34:1; CE");
         assert_eq!(name("Acide; CEtone"), "Acide; CEtone");
-        // Le nom n'est jamais vidé
+        // The name is never emptied
         assert_eq!(name("MXXWOMGUGJBKIW-YPCIICBESA-N"), "MXXWOMGUGJBKIW-YPCIICBESA-N");
         assert_eq!(name("CE10; MXXWOMGUGJBKIW-YPCIICBESA-N"), "CE10");
     }
@@ -258,8 +258,8 @@ mod tests {
     }
 
     #[test]
-    fn energie_avec_unite_en_fin_de_nom() {
-        // GNPS / Metaboanalyst (noms réels de l'échantillon)
+    fn energy_with_unit_at_end_of_name() {
+        // GNPS / Metaboanalyst (real names from the sample)
         assert_eq!(name_ce("TYRAMINE - 20.0 eV", ""), ("TYRAMINE".into(), "20.0 eV".into()));
         assert_eq!(name_ce("LIPOAMIDE - 50.0 eV M+H", ""), ("LIPOAMIDE M+H".into(), "50.0 eV".into()));
         assert_eq!(name_ce("4-Hydroxybenzaldehyde 20eV M-H", ""), ("4-Hydroxybenzaldehyde M-H".into(), "20eV".into()));
@@ -267,29 +267,29 @@ mod tests {
         assert_eq!(name_ce("Asperterrol(10-30V+20V)", ""), ("Asperterrol".into(), "10-30V+20V".into()));
         assert_eq!(name_ce("Preterramide C(10-30V+35V) M+Na", ""), ("Preterramide C M+Na".into(), "10-30V+35V".into()));
         assert_eq!(name_ce("N-methyl-indole-3-carboxamide 40 NCE", ""), ("N-methyl-indole-3-carboxamide".into(), "40 NCE".into()));
-        // Énergie déjà connue : gardée, le nom est quand même nettoyé
+        // Energy already known: kept, the name is cleaned anyway
         assert_eq!(name_ce("TYRAMINE - 20.0 eV", "35"), ("TYRAMINE".into(), "35".into()));
-        // Spectre GC / EI : rien n'est lu (énergie d'ionisation)
+        // GC / EI spectrum: nothing is read (ionization energy)
         assert_eq!(name_ce_meta("Toluene 70eV", &[("INSTRUMENTTYPE", "GC-EI-TOF")]), ("Toluene 70eV".into(), "".into()));
     }
 
     #[test]
-    fn energie_ms_dial_avec_espace_ou_unite() {
+    fn ms_dial_energy_with_space_or_unit() {
         assert_eq!(name_ce("PC 16:0/16:0; [M+NH4]+; CE 20V", ""), ("PC 16:0/16:0; [M+NH4]+".into(), "20V".into()));
         assert_eq!(name_ce("Truc; 30eV", ""), ("Truc".into(), "30eV".into()));
-        // Au milieu du nom : lue, le nom reste tel quel ; CE0 repris tel quel
+        // In the middle of the name: read, the name stays as is; CE0 taken as is
         assert_eq!(name_ce("Sucrose; AIF; 30eV; MS2Dec", ""), ("Sucrose; AIF; 30eV; MS2Dec".into(), "30eV".into()));
         assert_eq!(name_ce("Cyanocobalamin; AIF; CE0; MS2Dec", ""), ("Cyanocobalamin; AIF; CE0; MS2Dec".into(), "CE0".into()));
     }
 
     #[test]
-    fn noms_sans_energie_inchanges() {
-        // Pas d'unité : pas une énergie
+    fn names_without_energy_unchanged() {
+        // No unit: not an energy
         assert_eq!(name_ce("Compound 20", ""), ("Compound 20".into(), "".into()));
         assert_eq!(name_ce("PC 34:1", ""), ("PC 34:1".into(), "".into()));
         assert_eq!(name_ce("Vitamin D3", ""), ("Vitamin D3".into(), "".into()));
         assert_eq!(name_ce("CE 14:1", ""), ("CE 14:1".into(), "".into()));
-        // Le nom n'est jamais vidé
+        // The name is never emptied
         assert_eq!(name_ce("20 eV", ""), ("20 eV".into(), "".into()));
     }
 
@@ -302,14 +302,14 @@ mod tests {
     }
 
     #[test]
-    fn energie_lue_dans_le_commentaire() {
-        // MassBank RIKEN (commentaires réels)
+    fn energy_read_from_the_comment() {
+        // MassBank RIKEN (real comments)
         assert_eq!(from_comment("DB#=MSBNK-ISAS_Dortmund-IA000095; origin=MassBank; PROCESSING averaging of repeated ion fragments at 30.0 NCE within 5 ppm window [MS, MS:1000575, mean of spectra, ]", "", &[]), "30.0 NCE");
         assert_eq!(from_comment("merged repeated ion fragments at 30.0 eV within 5 ppm window", "", &[]), "30.0 eV");
         assert_eq!(from_comment("C11H12N2O2; tryptophan CollisionEnergy:102040; Ranking 1", "", &[]), "102040");
         assert_eq!(from_comment("LC-ESI-QTOF; MS2; CE:Ramp 5-60 V; [M-H]-", "", &[]), "Ramp 5-60 V");
         assert_eq!(from_comment("\"collisiontype=hcd\" \"collisionenergy=90\"", "", &[]), "90");
-        // Énergie déjà connue, autre nombre, ou spectre GC : rien
+        // Energy already known, other number, or GC spectrum: nothing
         assert_eq!(from_comment("merged repeated ion fragments at 30.0 NCE", "20", &[]), "20");
         assert_eq!(from_comment("\"collision energy 2=81.0731\"", "", &[]), "");
         assert_eq!(from_comment("CE:10 V", "", &[("INSTRUMENTTYPE", "GC-EI-TOF")]), "");

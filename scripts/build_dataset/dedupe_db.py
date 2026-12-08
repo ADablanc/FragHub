@@ -1,37 +1,37 @@
 # -*- coding: utf-8 -*-
 """
-Une seule ligne par InChIKey dans la base interne (datas/internal_databases.parquet).
+A single row per InChIKey in the internal database (datas/internal_databases.parquet).
 
-Pourquoi : la re-normalisation neutralise les molécules ; les formes chargées de PubChem (« Tafamidis(1-) »,
-« (2,5-Dimethylphenyl)azanium », « 3-Amino-2-methylbenzoate ») tombent alors sur l'InChIKey de la molécule neutre.
-FragHub garde la dernière ligne lue pour une clé : le nom et les classes ClassyFire d'une molécule dépendaient donc
-de l'ordre des fichiers (« Azithromycin » -> « CID 55185 », classes ClassyFire perdues).
+Why: re-normalization neutralizes molecules; the charged PubChem forms ("Tafamidis(1-)",
+"(2,5-Dimethylphenyl)azanium", "3-Amino-2-methylbenzoate") then end up with the InChIKey of the neutral molecule.
+FragHub keeps the last row read for a key: so the name and ClassyFire classes of a molecule depended
+on the order of the files ("Azithromycin" -> "CID 55185", ClassyFire classes lost).
 
-Dans chaque groupe de lignes de même InChIKey, la ligne gardée est, dans l'ordre :
-  1. celle qui était déjà neutre AVANT la re-normalisation (InChI de l'ancienne base sans couche de charge /q ni /p) ;
-  2. sinon celle qui a des classes ClassyFire ;
-  3. sinon celle dont le nom n'est pas un identifiant (« CID 123 », « SCHEMBL123 »…) ;
-  4. sinon la première dans l'ordre de lecture.
-Si la ligne gardée n'a pas de classes ClassyFire et qu'une autre ligne du groupe en a, elle les reprend (même
-molécule). Les groupes dont les formules diffèrent ne sont PAS touchés : ils sont listés pour être regardés.
+In each group of rows with the same InChIKey, the row kept is, in order:
+  1. the one that was already neutral BEFORE re-normalization (InChI of the old database without a /q or /p charge layer);
+  2. otherwise the one that has ClassyFire classes;
+  3. otherwise the one whose name is not an identifier ("CID 123", "SCHEMBL123"…);
+  4. otherwise the first one in reading order.
+If the row kept has no ClassyFire classes and another row of the group has some, it takes them over (same
+molecule). Groups whose formulas differ are NOT touched: they are listed to be looked at.
 
-Lignes « classes seules » : la base contient aussi des lignes qui n'ont qu'une InChIKey et des classes (ni structure,
-ni nom, ni formule : tout part_0015 et une partie de part_0014). Quand la même InChIKey a aussi une ligne complète,
-c'est la ligne complète qui est gardée (choisie parmi les lignes complètes avec les critères ci-dessus) ; elle
-reprend les classes ClassyFire de la ligne « classes seules » si elle n'en a pas, et celle-ci est retirée. Une
-formule vide en face d'une formule remplie n'est donc pas une « formule différente ».
+"Classes only" rows: the database also contains rows that only have an InChIKey and classes (no structure,
+no name, no formula: all of part_0015 and part of part_0014). When the same InChIKey also has a complete row,
+the complete row is kept (chosen among the complete rows with the criteria above); it
+takes over the ClassyFire classes of the "classes only" row if it has none, and that row is removed. An
+empty formula facing a filled formula is therefore not a "different formula".
 
-L'ancienne base (avant re-normalisation) sert au critère 1. Elle est lue dans un dossier (--old-dir) ou dans
-l'historique git (--old-commit) ; sans l'un ni l'autre, le critère 1 n'est pas appliqué. Depuis que la base est
-sortie du dépôt (historique réécrit, base publiée sur Zenodo), elle n'est plus dans l'historique git. La sortie est écrite dans un NOUVEAU dossier (nom temporaire puis renommage) ; la base d'origine n'est pas
-modifiée. Les fichiers sans ligne retirée ni classe reprise sont recopiés octet pour octet.
+The old database (before re-normalization) is used for criterion 1. It is read from a folder (--old-dir) or from
+the git history (--old-commit); with neither, criterion 1 is not applied. Since the database was
+moved out of the repository (history rewritten, database published on Zenodo), it is no longer in the git history. The output is written into a NEW folder (temporary name then rename); the original database is not
+modified. Files with no removed row and no class taken over are copied byte for byte.
 
-Usage (depuis la racine du projet, environnement du classifieur pour pyarrow) :
+Usage (from the project root, classifier environment for pyarrow):
   %USERPROFILE%\\rdkit_npc\\python.exe scripts\\build_dataset\\dedupe_db.py
-Options : --input, --output (défaut scratch/dedupe_db/internal_databases.parquet), --old-dir DOSSIER,
-          --old-commit COMMIT, --dry-run (constat seulement, aucun parquet écrit)
-Journal : <sortie>/_dedupe_journal.txt ; lignes retirées : _dedupe_lignes_retirees.tsv ;
-classes reprises : _dedupe_classes_reprises.tsv ; groupes laissés : _dedupe_groupes_laisses.tsv
+Options: --input, --output (default scratch/dedupe_db/internal_databases.parquet), --old-dir FOLDER,
+         --old-commit COMMIT, --dry-run (report only, no parquet written)
+Log: <output>/_dedupe_journal.txt; removed rows: _dedupe_lignes_retirees.tsv;
+classes taken over: _dedupe_classes_reprises.tsv; groups left alone: _dedupe_groupes_laisses.tsv
 """
 import argparse
 import csv
@@ -45,7 +45,7 @@ import time
 from collections import defaultdict
 
 if sys.platform == 'win32':
-    # Environnement conda lancé sans activation : ses DLL sont dans Library\bin (voir npclassifier_db.py)
+    # Conda environment started without activation: its DLLs are in Library\bin (see npclassifier_db.py)
     _dirs = [d for d in (os.path.join(sys.prefix, 'Library', 'bin'), sys.prefix) if os.path.isdir(d)]
     os.environ['PATH'] = os.pathsep.join(_dirs + [os.environ.get('PATH', '')])
     if hasattr(os, 'add_dll_directory'):
@@ -65,7 +65,7 @@ CHARGE_LAYER = re.compile(r"/[qp][^/]")
 
 
 def is_charged_inchi(inchi):
-    """InChI avec une couche de charge (/q) ou de protons ajoutés / retirés (/p). None si l'InChI manque."""
+    """InChI with a charge layer (/q) or added / removed protons (/p). None if the InChI is missing."""
     if not inchi:
         return None
     return bool(CHARGE_LAYER.search(inchi))
@@ -76,7 +76,7 @@ def has_classyfire(values):
 
 
 def read_old(name, old_dir, commit):
-    """NAME et INCHI de l'ancienne base (avant re-normalisation) pour ce fichier, ou None s'il est introuvable."""
+    """NAME and INCHI of the old database (before re-normalization) for this file, or None if it cannot be found."""
     if not old_dir and not commit:
         return None
     try:
@@ -88,15 +88,15 @@ def read_old(name, old_dir, commit):
             source = io.BytesIO(data)
         t = pq.read_table(source, columns=["NAME", "INCHI"])
         return t.column("NAME").to_pylist(), t.column("INCHI").to_pylist()
-    except Exception as e:  # fichier absent du commit, git introuvable…
-        print("  ancienne base illisible pour %s : %s" % (name, str(e)[:200]))
+    except Exception as e:  # file missing from the commit, git not found…
+        print("  old database unreadable for %s: %s" % (name, str(e)[:200]))
         return None
 
 
 def align(new_names, old_names):
-    """Pour chaque ligne de la nouvelle base, la ligne de l'ancienne. La re-normalisation n'a fait que RETIRER des
-    lignes (molécules trop longues) et n'a pas touché aux noms : on avance dans l'ancienne base en sautant les lignes
-    dont le nom ne correspond pas. Renvoie None si l'alignement n'est pas cohérent."""
+    """For each row of the new database, the row of the old one. Re-normalization only REMOVED
+    rows (molecules taking too long) and did not touch the names: we move forward in the old database skipping the rows
+    whose name does not match. Returns None if the alignment is not consistent."""
     out, j, n_old = [], 0, len(old_names)
     for name in new_names:
         while j < n_old and old_names[j] != name:
@@ -109,7 +109,7 @@ def align(new_names, old_names):
 
 
 def dictionary_column(values, field):
-    """Colonne du même type que la colonne d'origine (index élargi en uint32 s'il est trop petit)."""
+    """Column of the same type as the original column (index widened to uint32 if it is too small)."""
     if not pa.types.is_dictionary(field.type):
         return pa.array(values, type=field.type)
     arr = np.array([v if v is not None else "" for v in values], dtype=object)
@@ -124,15 +124,15 @@ def dictionary_column(values, field):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Une seule ligne par InChIKey dans la base interne.")
+    ap = argparse.ArgumentParser(description="A single row per InChIKey in the internal database.")
     ap.add_argument("--input", default=os.path.join(ROOT, "datas", "internal_databases.parquet"))
     ap.add_argument("--output", default=os.path.join(ROOT, "scratch", "dedupe_db", "internal_databases.parquet"))
-    ap.add_argument("--old-commit", default=None, help="commit de la base AVANT la re-normalisation (si elle est dans git)")
-    ap.add_argument("--old-dir", default=None, help="ancienne base dans un dossier (à la place de git)")
-    ap.add_argument("--dry-run", action="store_true", help="constat seulement : aucun parquet écrit")
+    ap.add_argument("--old-commit", default=None, help="commit of the database BEFORE re-normalization (if it is in git)")
+    ap.add_argument("--old-dir", default=None, help="old database in a folder (instead of git)")
+    ap.add_argument("--dry-run", action="store_true", help="report only: no parquet written")
     a = ap.parse_args()
     if os.path.abspath(a.input) == os.path.abspath(a.output):
-        sys.exit("La sortie doit être un nouveau dossier : la base d'origine n'est jamais modifiée.")
+        sys.exit("The output must be a new folder: the original database is never modified.")
     os.makedirs(a.output, exist_ok=True)
     journal = open(os.path.join(a.output, "_dedupe_journal.txt"), "a", encoding="utf-8")
 
@@ -143,18 +143,18 @@ def main():
 
     t0 = time.time()
     names = sorted(f for f in os.listdir(a.input) if f.endswith(".parquet"))
-    log("Entrée %s ; sortie %s%s" % (a.input, a.output, " ; CONSTAT SEUL (--dry-run)" if a.dry_run else ""))
+    log("Input %s; output %s%s" % (a.input, a.output, "; REPORT ONLY (--dry-run)" if a.dry_run else ""))
 
-    # 1. Clés présentes sur plusieurs lignes (toute la base)
+    # 1. Keys present on several rows (whole database)
     keys = {f: pq.read_table(os.path.join(a.input, f), columns=["INCHIKEY"]).column("INCHIKEY").combine_chunks() for f in names}
     keys = {f: (k.dictionary_decode() if pa.types.is_dictionary(k.type) else k) for f, k in keys.items()}
     counts = pc.value_counts(pa.chunked_array([k.cast(pa.large_string()) for k in keys.values()]))
     dup_keys = set(k for k, n in zip(counts.field("values").to_pylist(), counts.field("counts").to_pylist()) if k and n > 1)
     total = sum(len(k) for k in keys.values())
-    log("%d lignes ; %d InChIKey présentes sur plusieurs lignes" % (total, len(dup_keys)))
+    log("%d rows; %d InChIKeys present on several rows" % (total, len(dup_keys)))
 
-    # 2. Détail des lignes de ces groupes, dans l'ordre de lecture (fichier, ligne)
-    groups = defaultdict(list)   # clé -> [ligne]
+    # 2. Details of the rows of these groups, in reading order (file, row)
+    groups = defaultdict(list)   # key -> [row]
     no_old = []
     for f in names:
         rows = [i for i, k in enumerate(keys[f].to_pylist()) if k in dup_keys]
@@ -164,7 +164,7 @@ def main():
         old = read_old(f, a.old_dir, a.old_commit)
         mapping = align(t["NAME"], old[0]) if old else None
         if old and mapping is None:
-            print("  %s : alignement avec l'ancienne base impossible" % f)
+            print("  %s: alignment with the old database impossible" % f)
         if mapping is None:
             no_old.append(f)
         for i in rows:
@@ -173,11 +173,11 @@ def main():
                 "file": f, "row": i, "name": t["NAME"][i] or "", "formula": t["FORMULA"][i] or "",
                 "cf": tuple(t[c][i] for c in CLASSYFIRE), "charged": charged})
     if no_old:
-        log("ATTENTION : ancienne base indisponible pour %s : le critère 1 (ligne déjà neutre) n'y est pas appliqué" % ", ".join(no_old))
+        log("WARNING: old database unavailable for %s: criterion 1 (row already neutral) is not applied there" % ", ".join(no_old))
 
-    # 3. Choix dans chaque groupe
-    drop = defaultdict(set)        # fichier -> lignes à retirer
-    inherit = defaultdict(dict)    # fichier -> ligne -> classes ClassyFire reprises
+    # 3. Choice within each group
+    drop = defaultdict(set)        # file -> rows to remove
+    inherit = defaultdict(dict)    # file -> row -> ClassyFire classes taken over
     stats = defaultdict(int)
     out = a.output
     f_removed = open(os.path.join(out, "_dedupe_lignes_retirees.tsv"), "w", newline="", encoding="utf-8")
@@ -191,7 +191,7 @@ def main():
     w_left.writerow(["INCHIKEY", "fichier", "ligne", "nom", "formule"])
     for key in sorted(groups):
         g = groups[key]
-        # Lignes « classes seules » (ni formule ni nom) : mises à part quand le groupe a aussi des lignes complètes
+        # "Classes only" rows (no formula, no name): set aside when the group also has complete rows
         complete = [r for r in g if r["formula"] or r["name"]]
         classes_only = [r for r in g if not (r["formula"] or r["name"])] if complete else []
         candidates = complete or g
@@ -200,7 +200,7 @@ def main():
             for r in g:
                 w_left.writerow([key, r["file"], r["row"], r["name"], r["formula"]])
             continue
-        # Clé de tri : la meilleure ligne en premier ; l'ordre de lecture départage (tri stable)
+        # Sort key: the best row first; reading order breaks ties (stable sort)
         rank = lambda r: (0 if r["charged"] is False else 1, 0 if has_classyfire(r["cf"]) else 1, 1 if IDENTIFIER.match(r["name"].strip()) else 0)
         ordered = sorted(candidates, key=rank) + classes_only
         best = ordered[0]
@@ -239,9 +239,9 @@ def main():
     for k in sorted(stats):
         log("  %-62s %d" % (k, stats[k]))
 
-    # 4. Écriture
+    # 4. Writing
     if a.dry_run:
-        log("Constat seul : aucun parquet écrit. (%.0f s)" % (time.time() - t0))
+        log("Report only: no parquet written. (%.0f s)" % (time.time() - t0))
         return
     written = 0
     for f in names:
@@ -250,7 +250,7 @@ def main():
             shutil.copyfile(src, dst + ".tmp")
             os.replace(dst + ".tmp", dst)
             written += len(keys[f])
-            log("%s : recopié tel quel (%d lignes)" % (f, len(keys[f])))
+            log("%s: copied as is (%d rows)" % (f, len(keys[f])))
             continue
         table = pq.read_table(src)
         n = table.num_rows
@@ -266,14 +266,14 @@ def main():
             keep[list(drop[f])] = False
             table = table.filter(pa.array(keep))
         pq.write_table(table, dst + ".tmp", compression="zstd", row_group_size=max(table.num_rows, 1))
-        with open(dst + ".tmp", "rb") as handle:   # refermé avant le renommage (Windows)
+        with open(dst + ".tmp", "rb") as handle:   # closed again before the rename (Windows)
             check = pq.ParquetFile(handle).metadata.num_rows
         if check != n - len(drop[f]):
-            raise RuntimeError("%s : %d lignes écrites au lieu de %d" % (f, check, n - len(drop[f])))
+            raise RuntimeError("%s: %d rows written instead of %d" % (f, check, n - len(drop[f])))
         os.replace(dst + ".tmp", dst)
         written += check
-        log("%s : %d lignes -> %d (%d retirées, %d classes ClassyFire reprises)" % (f, n, check, len(drop[f]), len(inherit[f])))
-    log("TOTAL : %d lignes -> %d (%d retirées) ; %.0f s" % (total, written, total - written, time.time() - t0))
+        log("%s: %d rows -> %d (%d removed, %d ClassyFire classes taken over)" % (f, n, check, len(drop[f]), len(inherit[f])))
+    log("TOTAL: %d rows -> %d (%d removed); %.0f s" % (total, written, total - written, time.time() - t0))
     journal.close()
 
 

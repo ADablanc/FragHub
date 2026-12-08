@@ -1,21 +1,21 @@
 // src/lib.rs
 use pyo3::prelude::*;
 
-/// Module principal ("Crate Root") de l'extension Rust pour Python (PyO3).
+/// Main module ("Crate Root") of the Rust extension for Python (PyO3).
 ///
-/// Pour un développeur Python : C'est l'équivalent du fichier `__init__.py`. 
-/// Il déclare tous les sous-fichiers (`pub mod ...`) pour que le compilateur Rust les inclue.
-/// En bas, la macro `#[pymodule]` crée le point d'entrée que Python appellera
-/// quand vous ferez `import fraghub_rust`.
+/// For a Python developer: this is the equivalent of the `__init__.py` file. 
+/// It declares all the sub-files (`pub mod ...`) so that the Rust compiler includes them.
+/// At the bottom, the `#[pymodule]` macro creates the entry point that Python calls
+/// when you run `import fraghub_rust`.
 
-// Allocateur mémoire : mimalloc au lieu de celui du système.
-// Il ne change aucun résultat, seulement la vitesse des allocations (très nombreuses
-// et en parallèle pendant le parsing). Seule la mémoire réservée par Rust est concernée,
-// Python garde son propre allocateur.
+// Memory allocator: mimalloc instead of the system one.
+// It changes no result, only the speed of allocations (very numerous
+// and parallel during parsing). Only memory reserved by Rust is affected,
+// Python keeps its own allocator.
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
-// Déclaration de vos modules
+// Module declarations
 pub mod spectrum;
 pub mod globals_vars;
 pub mod global_state;
@@ -52,19 +52,19 @@ pub mod output_guard;
 fn fraghub_rust(_py: Python, m: &Bound<'_, PyModule>) -> PyResult<()> {
     // --- Orchestrator ---
     m.add_function(wrap_pyfunction!(main_orchestrator::main_orchestrator, m)?)?;
-    // Vérification : masse exacte calculée par RDKit C++ (à comparer avec RDKit Python)
+    // Check: exact mass computed by RDKit C++ (to compare with RDKit Python)
     m.add_function(wrap_pyfunction!(rdkit_native::native_exact_mass, m)?)?;
 
-    // --- Partie 1 : Chargement des bases de données ---
+    // --- Part 1: Loading the databases ---
     m.add_function(wrap_pyfunction!(loading_db::load_internal_databases, m)?)?;
-    // Outil de maintenance : re-normalise les SMILES de la base interne (voir database_renormalization.rs)
+    // Maintenance tool: re-normalizes the SMILES of the internal database (see database_renormalization.rs)
     m.add_function(wrap_pyfunction!(database_renormalization::renormalize_internal_database, m)?)?;
 
-    // --- Projets et rapports ---
+    // --- Projects and reports ---
     m.add_function(wrap_pyfunction!(set_projects::reset_updates, m)?)?;
     m.add_function(wrap_pyfunction!(set_projects::init_project, m)?)?;
 
-    // --- Arrêt (bouton stop, Ctrl+C) et protection du dossier de sortie ---
+    // --- Stop (stop button, Ctrl+C) and output folder protection ---
     m.add_function(wrap_pyfunction!(stop::request_stop, m)?)?;
     m.add_function(wrap_pyfunction!(stop::reset_stop, m)?)?;
     m.add_function(wrap_pyfunction!(stop::install_ctrl_c_handler, m)?)?;
