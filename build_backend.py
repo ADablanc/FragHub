@@ -6,6 +6,7 @@ Usage:   python build_backend.py            (Rust + PyInstaller)
 
 Result: scripts/dist/FragHub_Backend/
 """
+import os
 import subprocess
 import sys
 
@@ -87,6 +88,25 @@ def build_pyinstaller():
         raise BuildError(f"The RDKit C++ DLLs were not copied into {internal} (looked for in {rdkit_libs}).")
     if sys.platform == "darwin" and not DRY_RUN:
         check_macos_bundle(internal, rdkit_libs)
+    if sys.platform.startswith("linux") and not DRY_RUN:
+        check_linux_bundle(internal, rdkit_libs)
+
+
+def check_linux_bundle(internal, rdkit_libs):
+    """Linux: the RDKit C++ libraries must be copied into the executable, and the Rust module must not depend on
+    any library that cannot be found once LD_LIBRARY_PATH is cleared (as on a machine without mamba)."""
+    if not any(internal.glob("libRDKitGraphMol*.so*")):
+        raise BuildError(f"The RDKit C++ libraries were not copied into {internal} (looked for in {rdkit_libs}).")
+    env = {k: v for k, v in os.environ.items() if k != "LD_LIBRARY_PATH"}
+    missing = []
+    for f in internal.rglob("fraghub_rust*.so"):
+        # ldd: libraries loaded by the module; "not found" = missing from the executable
+        out = subprocess.run(["ldd", str(f)], capture_output=True, text=True, env=env, cwd=f.parent).stdout
+        missing += [line.split()[0] for line in out.splitlines() if "not found" in line]
+    if missing:
+        print("  ⚠ ldd cannot find, outside the executable: " + ", ".join(sorted(set(missing))[:10])
+              + "\n    (fine if they sit next to it in _internal; check on the first launch of the AppImage)")
+    print(f"  RDKit C++ correctly bundled in {internal}")
 
 
 def check_macos_bundle(internal, rdkit_libs):

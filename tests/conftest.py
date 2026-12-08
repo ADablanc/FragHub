@@ -32,8 +32,6 @@ RUST_DIR = os.path.join(ROOT, "scripts", "fraghub_rust")
 
 
 def pytest_addoption(parser):
-    parser.addoption("--update-reference", action="store_true", default=False,
-                     help="end-to-end test: replace the reference output with the output of this run (intended change)")
     parser.addoption("--allow-stale-engine", action="store_true", default=False,
                      help="run the engine tests even if a Rust source is newer than the compiled engine")
 

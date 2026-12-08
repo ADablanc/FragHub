@@ -1,0 +1,5 @@
+# Rust version used to build the FragHub engine. rustup installs it automatically on the first cargo
+# command run in this folder (maturin, cargo test, build_backend.py, run_tests.py).
+[toolchain]
+channel = "1.99.0"
+profile = "minimal"

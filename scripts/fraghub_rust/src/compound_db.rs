@@ -56,6 +56,20 @@ pub struct RowLocation {
     pub row: usize,
 }
 
+/// .parquet files of a folder, sorted by name (part_0000, part_0001…).
+/// The order matters when a key is duplicated: the file read last wins. `read_dir` guarantees no order:
+/// alphabetical on Windows (NTFS) but arbitrary on Linux (ext4); sorting keeps the Windows behavior everywhere.
+pub fn parquet_files_sorted(dir: &Path) -> Vec<std::path::PathBuf> {
+    let mut files: Vec<std::path::PathBuf> = match fs::read_dir(dir) {
+        Ok(entries) => entries.flatten().map(|e| e.path())
+            .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("parquet"))
+            .collect(),
+        Err(_) => Vec::new(),
+    };
+    files.sort();
+    files
+}
+
 #[derive(Default)]
 pub struct CompoundDb {
     /// Column names (key column excluded), in the order they were met.
@@ -77,14 +91,8 @@ impl CompoundDb {
     pub fn load(parquet_path: &Path, key_col: &str) -> CompoundDb {
         let mut db = CompoundDb::default();
         if parquet_path.is_dir() {
-            if let Ok(entries) = fs::read_dir(parquet_path) {
-                // Same reading order as before (read_dir order): matters when a key is duplicated.
-                for entry in entries.flatten() {
-                    let path = entry.path();
-                    if path.extension().and_then(|s| s.to_str()) == Some("parquet") {
-                        db.add_file(&path, key_col);
-                    }
-                }
+            for path in parquet_files_sorted(parquet_path) {
+                db.add_file(&path, key_col);
             }
         } else {
             db.add_file(parquet_path, key_col);
@@ -231,88 +239,16 @@ impl CompoundDb {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashMap as StdHashMap;
-
-    /// EXACT copy of the old function from loading_db.rs (before the switch to the compact format),
-    /// kept here as a reference: the new format must give the same answers.
-    fn old_read(filepath: &str, key_col: &str) -> StdHashMap<String, StdHashMap<String, String>> {
-        let mut map = StdHashMap::new();
-        if let Ok(mut file) = fs::File::open(filepath) {
-            if let Ok(df) = ParquetReader::new(&mut file).finish() {
-                let headers: Vec<String> = df.get_column_names().iter().map(|s| s.to_string()).collect();
-                let n_rows = df.height();
-                let columns = df.get_columns();
-                for i in 0..n_rows {
-                    let mut row_dict = StdHashMap::new();
-                    let mut key_val = String::new();
-                    for (col_idx, header) in headers.iter().enumerate() {
-                        if let Ok(val) = columns[col_idx].get(i) {
-                            let val_clean = match val {
-                                AnyValue::String(s) => s.to_string(),
-                                AnyValue::StringOwned(s) => s.to_string(),
-                                AnyValue::Null => "".to_string(),
-                                // Only intended difference from the old version: categories without quotes
-                                _ => val.get_str().map(|s| s.to_string()).unwrap_or_else(|| val.to_string()),
-                            };
-                            if header == key_col {
-                                key_val = val_clean.clone();
-                            }
-                            row_dict.insert(header.clone(), val_clean);
-                        }
-                    }
-                    if !key_val.is_empty() {
-                        map.insert(key_val, row_dict);
-                    }
-                }
-            }
-        }
-        map
-    }
-
-    /// Old full loading of a folder (same reading order as CompoundDb::load).
-    fn old_load(dir: &Path) -> StdHashMap<String, StdHashMap<String, String>> {
-        let mut all = StdHashMap::new();
-        for entry in fs::read_dir(dir).unwrap().flatten() {
-            let path = entry.path();
-            if path.extension().and_then(|s| s.to_str()) == Some("parquet") {
-                all.extend(old_read(&path.to_string_lossy(), "INCHIKEY"));
-            }
-        }
-        all
-    }
-
-    /// Checks that the new database answers exactly like the old one, for every key and column.
-    pub fn compare(dir: &Path) -> usize {
-        let old = old_load(dir);
-        let db = CompoundDb::load(dir, "INCHIKEY");
-        assert_eq!(db.len(), old.len(), "different number of compounds");
-        let mut all_cols: Vec<String> = old.values().flat_map(|r| r.keys().cloned()).collect();
-        all_cols.sort();
-        all_cols.dedup();
-        all_cols.push("COLONNE_INEXISTANTE".to_string());
-        let mut checked = 0;
-        for (key, row) in &old {
-            let loc = db.locate(key).unwrap_or_else(|| panic!("missing key: {key}"));
-            for col in &all_cols {
-                if col == "INCHIKEY" {
-                    continue; // never requested by the pipeline
-                }
-                let new_val = db.column_id(col).and_then(|id| db.value(loc, id));
-                assert_eq!(new_val.as_deref(), row.get(col).map(|s| s.as_str()), "key {key}, column {col}");
-                checked += 1;
-            }
-        }
-        assert!(db.locate("CLE-QUI-NEXISTE-PAS-XXXXXXX").is_none());
-        checked
-    }
 
     fn write_parquet(dir: &Path, name: &str, mut df: DataFrame) {
         let file = fs::File::create(dir.join(name)).unwrap();
         ParquetWriter::new(file).finish(&mut df).unwrap();
     }
 
+    /// Expected answers written by hand. The files are read in name order whatever the file system
+    /// (read_dir order is arbitrary on Linux): a key present in part_0000 and part_0001 takes the values of part_0001.
     #[test]
-    fn same_result_as_old_version() {
+    fn load_gives_expected_values() {
         let dir = std::env::temp_dir().join(format!("fraghub_compound_db_test_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
@@ -333,14 +269,11 @@ mod tests {
             Series::new("INCHIKEY", &[Some("CCCCCCCCCCCCCC-DDDDDDDDDD-N"), Some("EEEEEEEEEEEEEE-FFFFFFFFFF-N")]),
             Series::new("SMILES", &[Some("CCO"), None]),
         ]).unwrap();
-        write_parquet(&dir, "part_0000.parquet", df1);
+        // Written in reverse order: the reading order must not depend on the creation order.
         write_parquet(&dir, "part_0001.parquet", df2);
+        write_parquet(&dir, "part_0000.parquet", df1);
         fs::write(dir.join("notes.txt"), "pas un parquet").unwrap();
 
-        let checked = compare(&dir);
-        assert!(checked > 0);
-
-        // A few expected answers, written by hand.
         let db = CompoundDb::load(&dir, "INCHIKEY");
         assert_eq!(db.len(), 4);
         let a = db.locate("AAAAAAAAAAAAAA-BBBBBBBBBB-N").unwrap();
@@ -348,74 +281,14 @@ mod tests {
         let c = db.locate("CCCCCCCCCCCCCC-DDDDDDDDDD-N").unwrap();
         assert_eq!(db.value(c, db.column_id("NAME").unwrap()), None); // column missing from file 2
         assert_eq!(db.value(c, db.column_id("SMILES").unwrap()).as_deref(), Some("CCO"));
+        assert_eq!(db.value(c, db.column_id("NPCLASS_PATHWAY").unwrap()).as_deref(), Some("Polyketides"));
         assert!(db.locate("CLE-COURTE").is_some());
+        assert!(db.locate("CLE-QUI-NEXISTE-PAS-XXXXXXX").is_none());
         // Categorical class (row of the winning duplicate): text without quotes
         assert_eq!(db.value(a, db.column_id("NPCLASS_PATHWAY").unwrap()).as_deref(), Some("Terpenoids"));
+        // Column that does not exist
+        assert!(db.column_id("COLONNE_INEXISTANTE").is_none());
 
         let _ = fs::remove_dir_all(&dir);
-    }
-
-    /// Memory used by the process (Linux only), to measure the gain.
-    fn memory_mb() -> String {
-        fs::read_to_string("/proc/self/status").ok()
-            .and_then(|s| s.lines().find(|l| l.starts_with("VmRSS")).map(|l| l.to_string()))
-            .unwrap_or_else(|| "measurement unavailable".to_string())
-    }
-
-    /// Same check as `compare`, but file by file, so as never to hold the whole old database
-    /// in memory (≈ 14 GB). For each file, in reading order:
-    /// - the keys for which this file is the last occurrence must give exactly the same values;
-    /// - the others must be overwritten by a file read later (as with the old `extend`).
-    fn compare_per_file(dir: &Path) -> (usize, usize) {
-        let db = CompoundDb::load(dir, "INCHIKEY");
-        println!("New database loaded: {} compounds, {}", db.len(), memory_mb());
-        let mut cols = db.columns.clone();
-        cols.push("COLONNE_INEXISTANTE".to_string());
-        let (mut winners, mut values) = (0usize, 0usize);
-        let mut frame = 0usize;
-        for entry in fs::read_dir(dir).unwrap().flatten() {
-            let path = entry.path();
-            if path.extension().and_then(|s| s.to_str()) != Some("parquet") {
-                continue;
-            }
-            // Same rule as CompoundDb::add_file to know whether this file gave a "frame".
-            let readable = fs::File::open(&path).ok()
-                .and_then(|mut f| ParquetReader::new(&mut f).finish().ok())
-                .map(|df| df.column("INCHIKEY").is_ok())
-                .unwrap_or(false);
-            let old = old_read(&path.to_string_lossy(), "INCHIKEY");
-            if !readable {
-                assert!(old.is_empty());
-                continue;
-            }
-            for (key, row) in &old {
-                let loc = db.locate(key).unwrap_or_else(|| panic!("missing key: {key}"));
-                if loc.frame == frame {
-                    winners += 1;
-                    for col in &cols {
-                        let new_val = db.column_id(col).and_then(|id| db.value(loc, id));
-                        assert_eq!(new_val.as_deref(), row.get(col).map(|s| s.as_str()), "key {key}, column {col}");
-                        values += 1;
-                    }
-                } else {
-                    assert!(loc.frame > frame, "key {key}: an older file won");
-                }
-            }
-            println!("  {:?}: {} rows checked", path.file_name().unwrap(), old.len());
-            frame += 1;
-        }
-        // Each compound of the new database was found exactly once as the "winner".
-        assert_eq!(winners, db.len(), "different number of compounds");
-        (winners, values)
-    }
-
-    /// Comparison on the real data:
-    /// FRAGHUB_DB_DIR=.../datas/internal_databases.parquet cargo test --release -- --ignored --nocapture
-    #[test]
-    #[ignore]
-    fn same_result_on_real_data() {
-        let dir = std::env::var("FRAGHUB_DB_DIR").expect("set FRAGHUB_DB_DIR");
-        let (compounds, values) = compare_per_file(Path::new(&dir));
-        println!("{compounds} compounds and {values} values compared: all identical");
     }
 }

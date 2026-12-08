@@ -39,12 +39,17 @@ function startPythonServer() {
         return;
     }
 
-    // On Mac, execute permissions sometimes have to be forced
+    // On Mac, execute permissions sometimes have to be forced. Only if missing: in a Linux AppImage the
+    // application is mounted read-only (chmod would fail with EROFS), and the file is already executable.
     if (!isWindows) {
         try {
-            fs.chmodSync(exePath, '755');
-        } catch (e) {
-            console.warn("Cannot change the executable permissions:", e);
+            fs.accessSync(exePath, fs.constants.X_OK);
+        } catch {
+            try {
+                fs.chmodSync(exePath, '755');
+            } catch (e) {
+                console.warn("Cannot change the executable permissions:", e);
+            }
         }
     }
 

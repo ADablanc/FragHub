@@ -6,3 +6,16 @@ build-backend = "maturin"
 name = "fraghub-rust"
 version = "2.0.0"
 requires-python = ">=3.12"
+
+# uv rebuilds this package when one of these files changes. By default it only watches pyproject.toml: `uv run`
+# would then reinstall an old cached engine over the one just compiled by `maturin develop`.
+[tool.uv]
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "Cargo.toml" },
+    { file = "Cargo.lock" },
+    { file = "build.rs" },
+    { file = "src/**/*.rs" },
+    { file = "src/**/*.cc" },
+    { file = "src/**/*.h" },
+]

@@ -7,7 +7,7 @@ Usage:   python build_all.py                (everything)
          python build_all.py --no-installer (stops before electron-builder)
          python build_all.py --dry-run      (shows the commands without running anything)
 
-Result: GUI/dist_electron/ (.dmg on macOS, .exe on Windows)
+Result: GUI/dist_electron/ (.dmg on macOS, .exe on Windows, .AppImage on Linux)
 """
 import sys
 
@@ -82,7 +82,8 @@ def build_installer():
     # Licenses of the software shipped with FragHub (copied into the installer: GUI/package.json, extraResources)
     run([str(venv_bin("python")), str(SCRIPTS_DIR / "third_party_licenses.py")], cwd=ROOT,
         title="Third-party software licenses (THIRD_PARTY_LICENSES.txt)")
-    patch_nsis_templates()
+    if IS_WINDOWS:
+        patch_nsis_templates()   # NSIS is only used for the Windows installer
     run([npm(), "run", "build:electron"], cwd=GUI_DIR, title="Building the installer in GUI/dist_electron")
 
 
